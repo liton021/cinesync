@@ -10,12 +10,13 @@ class ClockSyncTest {
 
     @Test
     fun offsetIsMeasuredFromRttExchange() {
-        // Symmetric one-way latency L = 4000, partner clock offset O = 1000.
-        // A sends at t0=1000 -> B sees t1 = t0 + L + O = 6000, replies at t2=6000
-        // -> A receives at t3 = t0 + 2L = 9000.
+        // Symmetric one-way latency L = 1000, partner clock offset O = 1000.
+        // A sends at t0=1000 -> B sees t1 = t0 + L + O = 3000, replies at t2=3000
+        // -> A receives at t3 = t0 + 2L = 3000.
+        // rtt = (t3 - t0) - (t2 - t1) = 2000, offset = 1000.
         val clock = ClockSync()
         clock.onRequestSent("req1", 1_000)
-        val offset = clock.onReplyArrived("req1", 6_000, 6_000, 9_000)
+        val offset = clock.onReplyArrived("req1", 3_000, 3_000, 3_000)
 
         assertNotNull(offset)
         assertEquals(1_000L, clock.currentOffset())
@@ -27,7 +28,7 @@ class ClockSyncTest {
     fun roomConversionRoundTrips() {
         val clock = ClockSync()
         clock.onRequestSent("r", 1_000)
-        clock.onReplyArrived("r", 6_000, 6_000, 9_000) // offset = +1000
+        clock.onReplyArrived("r", 3_000, 3_000, 3_000) // offset = +1000
 
         val local = 50_000L
         val room = clock.localToRoom(local)
