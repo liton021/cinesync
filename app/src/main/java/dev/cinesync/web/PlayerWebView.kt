@@ -1,0 +1,210 @@
+package dev.cinesync.web
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.AttributeSet
+import android.webkit.ConsoleMessage
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import dev.cinesync.sync.PlayerCommand
+import dev.cinesync.sync.PlayerHost
+import dev.cinesync.sync.PlayerState
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+/** Receives safely parsed events from the in-page sync agent. */
+interface AgentEventListener {
+    fun onPlayerState(state: PlayerState)
+    fun onAgentReady(hooks: Int)
+    fun onAgentMissing(reason: String)
+    fun onBuffering(stalled: Boolean)
+    fun onAgentLog(level: String, message: String)
+}
+
+/**
+ * A WebView container whose JS bridge is intentionally small and defensive.
+ * Do not add general-purpose eval or file access methods to the bridge.
+ */
+class PlayerWebView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+) : FrameLayout(context, attrs), PlayerHost {
+
+    private val webView = WebView(context)
+    private var listener: AgentEventListener? = null
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private var lastKnownUrl: String? = null
+
+    init {
+        addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        configure()
+    }
+
+    fun setAgentListener(value: AgentEventListener?) { listener = value }
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    private fun configure() {
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = true // user gesture avoids autoplay policy issues
+            allowFileAccess = false
+            allowContentAccess = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            loadsImagesAutomatically = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
+        webView.setBackgroundColor(android.graphics.Color.BLACK)
+        webView.addJavascriptInterface(Bridge(), "CinesyncBridge")
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (url != null) lastKnownUrl = url
+                injectAgent()
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                injectAgent()
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                injectAgent()
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                // Stay within HTTP(S). Don't turn this into an arbitrary URI launcher.
+                return uri.scheme != "http" && uri.scheme != "https"
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
+                post { removeAllViews(); addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+                webView.loadUrl(lastKnownUrl ?: "about:blank")
+                return true
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
+                message?.let { listener?.onAgentLog(it.messageLevel().name, it.message()) }
+                return true
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                // No page origin gets microphone permission by default.
+                request?.deny()
+            }
+
+            override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean {
+                return false
+            }
+        }
+    }
+
+    private fun injectAgent() {
+        try {
+            val script = context.assets.open("sync-agent.js").bufferedReader().use { it.readText() }
+            webView.evaluateJavascript(script, null)
+        } catch (e: Exception) {
+            listener?.onAgentLog("ERROR", "Agent injection failed: ${e.message}")
+        }
+    }
+
+    override fun load(url: String) {
+        val safe = normalizeUrl(url) ?: run {
+            listener?.onAgentLog("WARN", "Enter a valid http or https URL")
+            return
+        }
+        lastKnownUrl = safe
+        webView.loadUrl(safe)
+    }
+
+    fun reload() = webView.reload()
+    fun goBack(): Boolean = if (webView.canGoBack()) { webView.goBack(); true } else false
+    fun currentUrl(): String? = webView.url
+    fun webView(): WebView = webView
+
+    override fun send(command: PlayerCommand) {
+        val js = when (command) {
+            is PlayerCommand.PlayAt -> "window.__cinesync&&window.__cinesync.playAt(${command.positionMs});"
+            is PlayerCommand.PauseAt -> "window.__cinesync&&window.__cinesync.pauseAt(${command.positionMs});"
+            is PlayerCommand.SeekTo -> "window.__cinesync&&window.__cinesync.seekTo(${command.positionMs},${command.resumePlaying});"
+            is PlayerCommand.SetRate -> "window.__cinesync&&window.__cinesync.setRate(${command.rate});"
+            PlayerCommand.GetState -> "window.__cinesync&&window.CinesyncBridge&&window.CinesyncBridge.onAgentEvent(JSON.stringify({type:'state',payload:JSON.parse(window.__cinesync.getState())}));"
+        }
+        post { webView.evaluateJavascript(js, null) }
+    }
+
+    fun destroy() {
+        listener = null
+        removeView(webView)
+        webView.stopLoading()
+        webView.removeJavascriptInterface("CinesyncBridge")
+        webView.destroy()
+    }
+
+    private inner class Bridge {
+        @android.webkit.JavascriptInterface
+        fun onAgentEvent(raw: String) {
+            if (raw.length > 8_192) return
+            try {
+                val obj = json.parseToJsonElement(raw).jsonObject
+                val type = obj["type"]?.jsonPrimitive?.content ?: return
+                val p = obj["payload"]?.jsonObject
+                when (type) {
+                    "ready", "hook" -> listener?.onAgentReady(p?.get("hooks")?.jsonPrimitive?.intOrNull ?: 0)
+                    "missing" -> listener?.onAgentMissing(p?.get("reason")?.jsonPrimitive?.content ?: "unknown")
+                    "buffering" -> listener?.onBuffering(p?.get("stalled")?.jsonPrimitive?.content == "true")
+                    "state", "tick", "primary", "play", "pause", "seek", "rate" -> {
+                        if (p != null) {
+                            val state = PlayerState(
+                                positionMs = p["pos"]?.jsonPrimitive?.longOrNull ?: 0L,
+                                durationMs = p["dur"]?.jsonPrimitive?.longOrNull ?: 0L,
+                                paused = p["paused"]?.jsonPrimitive?.content != "false",
+                                rate = p["rate"]?.jsonPrimitive?.content?.toFloatOrNull() ?: 1f,
+                                stalled = p["stalled"]?.jsonPrimitive?.content == "true",
+                                hooked = true,
+                                hookCount = p["hooks"]?.jsonPrimitive?.intOrNull ?: 1,
+                            )
+                            listener?.onPlayerState(state)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Malformed or page-crafted bridge input is ignored.
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun log(level: String, message: String) {
+            if (message.length <= 1_024) listener?.onAgentLog(level.take(16), message)
+        }
+    }
+
+    private fun normalizeUrl(input: String): String? {
+        val trimmed = input.trim().take(4_096)
+        if (trimmed.isEmpty()) return null
+        val candidate = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed
+            else "https://$trimmed"
+        return try {
+            val uri = Uri.parse(candidate)
+            if (uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) uri.toString() else null
+        } catch (_: Exception) { null }
+    }
+}

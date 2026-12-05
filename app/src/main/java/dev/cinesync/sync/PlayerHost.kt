@@ -1,0 +1,36 @@
+package dev.cinesync.sync
+
+/**
+ * The in-page agent's view of the player. Reported upward by sync-agent.js.
+ */
+data class PlayerState(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val paused: Boolean = true,
+    val rate: Float = 1.0f,
+    val stalled: Boolean = false,
+    val hooked: Boolean = false,
+    val hookCount: Int = 0,
+)
+
+/**
+ * Commands issued downward into the WebView.
+ */
+sealed interface PlayerCommand {
+    data class PlayAt(val positionMs: Long) : PlayerCommand
+    data class PauseAt(val positionMs: Long) : PlayerCommand
+    data class SeekTo(val positionMs: Long, val resumePlaying: Boolean) : PlayerCommand
+    data class SetRate(val rate: Float) : PlayerCommand
+    data object GetState : PlayerCommand
+}
+
+/**
+ * Abstraction over the WebView so SyncEngine can be unit-tested with a fake.
+ */
+interface PlayerHost {
+    /** Fire-and-forget command into the page. */
+    fun send(command: PlayerCommand)
+
+    /** Loads a URL in the app browser. */
+    fun load(url: String)
+}
