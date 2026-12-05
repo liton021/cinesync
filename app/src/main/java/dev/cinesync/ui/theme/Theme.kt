@@ -1,6 +1,5 @@
 package dev.cinesync.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -29,19 +28,18 @@ private val CinesyncColors = darkColorScheme(
     onError = Ink,
 )
 
-// Display face for headings — falls back gracefully to default sans.
-private val Display = FontFamily.SansSerif
+private val DisplayFamily = FontFamily.SansSerif
 
 object CineType {
     val Display = TextStyle(
-        fontFamily = Display,
+        fontFamily = DisplayFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
         letterSpacing = (-0.5).sp,
         lineHeight = 40.sp,
     )
     val H1 = TextStyle(
-        fontFamily = Display,
+        fontFamily = DisplayFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp,
         letterSpacing = (-0.3).sp,
@@ -71,13 +69,9 @@ object CineType {
 }
 
 @Composable
-fun CinesyncTheme(
-    @Suppress("UNUSED_PARAMETER") darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit,
-) {
+fun CinesyncTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = CinesyncColors,
-        typography = MaterialTheme.typography,
         content = content,
     )
 }

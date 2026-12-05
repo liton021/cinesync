@@ -1,6 +1,14 @@
--keepclassmembers class dev.cinesync.web.JsBridge {
-    public *;
+# Keep any method exposed to WebView JS
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
 }
 -keepattributes JavascriptInterface
--keep class kotlinx.serialization.** { *; }
--dontwarn kotlinx.serialization.**
+-keepattributes *Annotation*
+-keepattributes InnerClasses
+
+# kotlinx.serialization
+-keepclassmembers class kotlinx.serialization.json.** { *** Companion; }
+-keepclasseswithmembers class kotlinx.serialization.json.** { kotlinx.serialization.KSerializer serializer(...); }
+-keep,includedescriptorclasses class dev.cinesync.**$$serializer { *; }
+-keepclassmembers class dev.cinesync.** { *** Companion; }
+-keepclasseswithmembers class dev.cinesync.** { kotlinx.serialization.KSerializer serializer(...); }

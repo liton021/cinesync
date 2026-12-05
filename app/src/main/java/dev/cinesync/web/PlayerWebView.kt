@@ -12,14 +12,13 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import dev.cinesync.sync.PlayerCommand
 import dev.cinesync.sync.PlayerHost
 import dev.cinesync.sync.PlayerState
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 
 /** Receives safely parsed events from the in-page sync agent. */
@@ -106,9 +105,9 @@ class PlayerWebView @JvmOverloads constructor(
                 return true
             }
 
-            override fun onPermissionRequest(request: PermissionRequest?) {
+            override fun onPermissionRequest(request: PermissionRequest) {
                 // No page origin gets microphone permission by default.
-                request?.deny()
+                request.deny()
             }
 
             override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean {

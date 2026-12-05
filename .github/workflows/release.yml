@@ -29,34 +29,41 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # Do not use android-actions/setup-android: it tries to install the
+      # removed "tools" package and fails. The runner image already has the SDK.
+      - name: Verify Android SDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "ANDROID_SDK_ROOT=$SDK"
+          if [ ! -d "$SDK" ]; then
+            echo "No preinstalled Android SDK found" >&2
+            exit 1
+          fi
+          ls "$SDK" | head -20
 
       - name: Unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
       - name: Assemble release APKs (per-ABI + universal)
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ./gradlew :app:assembleRelease --stacktrace --no-daemon
 
-      - name: Collect APKs
-        id: collect
+      - name: Collect and rename APKs
         run: |
           mkdir -p out
           find app/build/outputs/apk/release -name '*.apk' -exec cp {} out/ \;
           cd out
-          ls -lh
-          # Rename split APKs to include the ABI clearly
+          echo "--- raw ---"
+          ls -1
           for f in *.apk; do
             case "$f" in
-              *arm64-v8a*)   mv "$f" "cinesync-arm64-v8a.apk" ;;
-              *armeabi-v7a*) mv "$f" "cinesync-armeabi-v7a.apk" ;;
-              *x86_64*)      mv "$f" "cinesync-x86_64.apk" ;;
-              *universal*)   mv "$f" "cinesync-universal.apk" ;;
+              *arm64-v8a*)   mv "$f" cinesync-arm64-v8a.apk ;;
+              *armeabi-v7a*) mv "$f" cinesync-armeabi-v7a.apk ;;
+              *x86_64*)      mv "$f" cinesync-x86_64.apk ;;
+              *universal*)   mv "$f" cinesync-universal.apk ;;
             esac
           done
-          echo "--- final ---"
+          echo "--- renamed ---"
           ls -lh
-          # Checksums so the download can be verified
           sha256sum *.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -80,14 +87,18 @@ jobs:
             Synchronized watch-together for two.
 
             ### Which file do I download?
-            - **Almost all modern phones** → `cinesync-arm64-v8a.apk` (smallest, fastest)
-            - **Older 32-bit phones** → `cinesync-armeabi-v7a.apk`
-            - **Emulators** → `cinesync-x86_64.apk`
-            - **Not sure / anything else** → `cinesync-universal.apk` (larger, always works)
+            - **Almost all modern phones** -> `cinesync-arm64-v8a.apk`
+            - **Older 32-bit phones** -> `cinesync-armeabi-v7a.apk`
+            - **Emulators** -> `cinesync-x86_64.apk`
+            - **Not sure** -> `cinesync-universal.apk`
 
-            Install the same variant on both phones so the layouts match.
+            Install the same variant on both phones.
 
-            Verify with `SHA256SUMS.txt` if you want.
+            ### What works in this build
+            - In-app browser with the media-hook agent injection
+            - Local player detection, play/pause/seek HUD
+            - Room create/join screens
+            - **Not yet:** cross-device sync (needs a relay backend; see docs/ROADMAP.md v0.2.0)
           files: |
             out/*.apk
             out/SHA256SUMS.txt
