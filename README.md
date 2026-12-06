@@ -46,7 +46,7 @@ See [docs/LEGAL.md](docs/LEGAL.md) for the honest version of this.
 
 ## Current status
 
-`v0.2.0` ships the full screen flow above. **Cross-device sync is not yet
+`v0.2.1` ships the full screen flow above with a system-bar layout fix. **Cross-device sync is not yet
 wired up**: rooms are created and joined, the player is hooked and controlled
 locally, but messages are not yet carried between two phones. That needs a relay
 both phones can reach, which is the next milestone (see

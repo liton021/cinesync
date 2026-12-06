@@ -37,6 +37,7 @@ fun CinesyncApp() {
         PlayerWebView(context).apply { loadBlank() }
     }
 
+
     val engine = remember {
         SyncEngine(
             player = webView,
