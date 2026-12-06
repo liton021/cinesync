@@ -73,6 +73,10 @@ internal class FirebaseRoomTransport(
     override val partner: StateFlow<PartnerInfo?> = _partner.asStateFlow()
 
     private var roomCode: String? = null
+
+    // Chat lines fetched once when joining, so the panel opens with history
+    // instead of looking empty even though the database remembers everything.
+    private var history: List<SyncMessage> = emptyList()
     private var role: RoomRole = RoomRole.Guest
     private var presenceJob: Job? = null
 
@@ -98,6 +102,7 @@ internal class FirebaseRoomTransport(
             return@withContext Result.failure(IllegalStateException("Could not reach the relay"))
         }
         _status.value = ConnectionStatus.CONNECTED
+        history = loadChatHistory(code)
         startPresence(code)
         Result.success(Unit)
     }
@@ -119,6 +124,7 @@ internal class FirebaseRoomTransport(
                 return@withContext Result.failure(IllegalStateException("Room $code was not found"))
             }
             _status.value = ConnectionStatus.CONNECTED
+            history = loadChatHistory(code)
             startPresence(code)
             Result.success(Unit)
         }
@@ -137,6 +143,11 @@ internal class FirebaseRoomTransport(
             trySend(RoomEvent.Failed("No room is open"))
             close()
             return@channelFlow
+        }
+
+        if (history.isNotEmpty()) {
+            for (message in history) trySend(RoomEvent.Message(message))
+            history = emptyList()
         }
 
         while (isActive && !closed) {
@@ -183,6 +194,45 @@ internal class FirebaseRoomTransport(
                 request("PUT", "/rooms/$code/presence/$clientId.json", body)
                 delay(PRESENCE_INTERVAL_MS)
             }
+        }
+    }
+
+    /** Last [HISTORY_LIMIT] chat messages, oldest first. Blocking, IO thread only. */
+    private fun loadChatHistory(code: String): List<SyncMessage> {
+        val base = baseUrl ?: return emptyList()
+        val query = buildString {
+            apiKey?.let { append("auth=${URLEncoder.encode(it, "UTF-8")}&") }
+            append("orderBy=%22%24key%22&limitToLast=$HISTORY_LIMIT")
+        }
+        val connection = try {
+            (URL("$base/rooms/$code/messages.json?$query").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                useCaches = false
+            }
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        return try {
+            if (connection.responseCode !in 200..299) return emptyList()
+            val text = connection.inputStream.bufferedReader().use { it.readText() }
+            val root = json.parseToJsonElement(text).jsonObject
+            root.entries
+                .sortedBy { it.key }
+                .mapNotNull { entry ->
+                    try {
+                        json.decodeFromJsonElement(SyncMessage.serializer(), entry.value)
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+                .filter { it.type == MessageType.CHAT }
+        } catch (e: Exception) {
+            Log.w(TAG, "history load failed: ${e.message}")
+            emptyList()
+        } finally {
+            connection.disconnect()
         }
     }
 
@@ -314,5 +364,6 @@ internal class FirebaseRoomTransport(
         const val READ_TIMEOUT_MS = 10_000
         const val PRESENCE_INTERVAL_MS = 5_000L
         const val RETRY_DELAY_MS = 2_000L
+        const val HISTORY_LIMIT = 50
     }
 }

@@ -237,7 +237,7 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(26.dp))
             SectionLabel("ABOUT")
-            PlaceholderCard("CineSync v0.3.0 · Synchronized watch-together for two.")
+            PlaceholderCard("CineSync ${BuildConfig.VERSION_NAME} · Synchronized watch-together for two.")
         }
     }
 }
