@@ -27,6 +27,9 @@ internal object AdBlockController {
         Thread(runnable, "cinesync-proxy-callback").apply { isDaemon = true }
     }
 
+    /** ProxyController insists on a listener; nothing needs to happen on completion. */
+    private val noop = Runnable { }
+
     @Volatile
     private var proxyPort: Int = -1
 
@@ -43,13 +46,9 @@ internal object AdBlockController {
             val config = ProxyConfig.Builder()
                 .addProxyRule("http://127.0.0.1:$port")
                 .build()
-            val applied = ProxyController.getInstance().setProxyOverride(config, callbackExecutor, null)
-            if (applied) {
-                proxyPort = port
-                Log.i(TAG, "WebView traffic routed through DoH proxy on $port")
-            } else {
-                Log.w(TAG, "WebView refused the proxy override")
-            }
+            ProxyController.getInstance().setProxyOverride(config, callbackExecutor, noop)
+            proxyPort = port
+            Log.i(TAG, "WebView traffic routed through DoH proxy on $port")
         } catch (e: Exception) {
             Log.w(TAG, "could not enable DoH proxy: ${e.message}")
             clear()
@@ -61,7 +60,7 @@ internal object AdBlockController {
         if (proxyPort < 0) return
         proxyPort = -1
         try {
-            ProxyController.getInstance().clearProxyOverride(callbackExecutor, null)
+            ProxyController.getInstance().clearProxyOverride(callbackExecutor, noop)
         } catch (e: Exception) {
             Log.w(TAG, "could not clear proxy override: ${e.message}")
         }
