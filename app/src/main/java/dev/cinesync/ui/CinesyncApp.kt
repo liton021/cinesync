@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.cinesync.data.AdBlockMode
 import dev.cinesync.data.RoomHistoryEntry
 import dev.cinesync.data.SettingsRepository
 import dev.cinesync.sync.PlayerCommand
@@ -16,6 +17,7 @@ import dev.cinesync.ui.screens.NameSetupScreen
 import dev.cinesync.ui.screens.RoomScreen
 import dev.cinesync.ui.screens.SettingsScreen
 import dev.cinesync.web.AgentEventListener
+import dev.cinesync.web.AdBlockController
 import dev.cinesync.web.PlayerWebView
 import kotlinx.coroutines.launch
 
@@ -53,6 +55,21 @@ fun CinesyncApp() {
     }
 
     val uiState by engine.state.collectAsStateWithLifecycle()
+
+    val adBlockMode by remember { settings.adBlockMode }
+        .collectAsStateWithLifecycle(initialValue = AdBlockMode.OFF)
+
+    // Built-in filtering is per WebView; DNS-backed modes re-point every WebView
+    // in the process at the loopback DoH proxy (see AdBlockController).
+    LaunchedEffect(adBlockMode) {
+        playerWebView.setBuiltInBlocking(adBlockMode.filtersBuiltIn)
+        browserWebView.setBuiltInBlocking(adBlockMode.filtersBuiltIn)
+        AdBlockController.apply(adBlockMode)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { AdBlockController.shutdown() }
+    }
 
     var screen by remember { mutableStateOf(Screen.HOME) }
     var activeRoom by remember { mutableStateOf<ActiveRoom?>(null) }
@@ -173,10 +190,16 @@ fun CinesyncApp() {
 
         Screen.SETTINGS -> SettingsScreen(
             displayName = profile.name,
+            adBlockMode = adBlockMode,
             onBack = { screen = Screen.HOME },
             onRename = { newName ->
                 scope.launch {
                     settings.setDisplayName(newName)
+                }
+            },
+            onAdBlockModeChange = { mode ->
+                scope.launch {
+                    settings.setAdBlockMode(mode)
                 }
             },
         )

@@ -44,9 +44,33 @@ you open here is what plays in the room.
 
 See [docs/LEGAL.md](docs/LEGAL.md) for the honest version of this.
 
+## Ad blocking
+
+Settings has four modes, and they stack:
+
+| Mode | What happens |
+| --- | --- |
+| **Off** | Nothing is filtered. |
+| **Built-in** | Subresource requests are matched against a bundled host list (`app/src/main/assets/adblock-hosts.txt`) on the device. Nothing leaves the phone. |
+| **DNS** | Hostnames are resolved through AdGuard DNS-over-HTTPS (`https://dns.adguard-dns.com/dns-query`) by a loopback proxy, and the app's WebViews are pointed at it with `androidx.webkit` `ProxyController`. Needs Android 9+. |
+| **Both** | Built-in list plus DNS, which is the default recommendation. |
+
+Honest limits:
+
+- The DNS resolver sees which domains are looked up; the video itself still loads
+  from the site you opened.
+- Only Cinesync's WebViews are affected. The phone's system DNS and other apps are
+  never changed.
+- Ads served from the site's own domain, and fake buttons that are ordinary page
+  markup, cannot be blocked by either mode.
+- On Android 8 and older, DNS modes fall back to the built-in list.
+
 ## Current status
 
-`v0.2.8` unmutes the active site player and raises its own volume to 100% when opening a video in the room. Android system/media volume is not changed. **Cross-device sync is not yet
+`v0.2.8` adds ad blocking (built-in host list, AdGuard DNS-over-HTTPS, or both)
+and keeps the `v0.2.7` fix that unmutes the active site player and raises its own
+volume to 100% when opening a video in the room. Android system/media volume is
+not changed. **Cross-device sync is not yet
 wired up**: rooms are created and joined, the player is hooked and controlled
 locally, but messages are not yet carried between two phones. That needs a relay
 both phones can reach, which is the next milestone (see
@@ -77,11 +101,12 @@ app/src/main/
       screens/     NameSetup, Home, Settings, Room, Browser
       components/  PlaybackController, ChatPanel
       theme/       colours and type scale
-    web/           WebView host, JS bridge, injection
+    web/           WebView host, JS bridge, injection, ad blocking
     sync/          SyncEngine, clock sync, drift controller, protocol
     data/          settings, profile, room history
   assets/
     sync-agent.js  injected into every frame
+    adblock-hosts.txt  built-in ad/tracker host list
 docs/              product + engineering documents
 ```
 

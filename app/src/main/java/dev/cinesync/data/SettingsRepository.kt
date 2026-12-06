@@ -29,6 +29,7 @@ class SettingsRepository(context: Context) {
     private companion object {
         val DISPLAY_NAME = stringPreferencesKey("display_name")
         val ROOM_HISTORY = stringPreferencesKey("room_history")
+        val AD_BLOCK = stringPreferencesKey("ad_block_mode")
 
         const val MAX_HISTORY = 3
 
@@ -45,10 +46,17 @@ class SettingsRepository(context: Context) {
     val roomHistory: Flow<List<RoomHistoryEntry>> =
         store.data.map { prefs -> parseHistory(prefs[ROOM_HISTORY]) }
 
+    val adBlockMode: Flow<AdBlockMode> =
+        store.data.map { prefs -> AdBlockMode.fromId(prefs[AD_BLOCK]) }
+
     suspend fun setDisplayName(name: String) {
         store.edit {
             it[DISPLAY_NAME] = name.trim().take(40)
         }
+    }
+
+    suspend fun setAdBlockMode(mode: AdBlockMode) {
+        store.edit { prefs -> prefs[AD_BLOCK] = mode.id }
     }
 
     /** Records a room visit, keeping only the most recent [MAX_HISTORY]. */

@@ -9,6 +9,7 @@ import android.webkit.ConsoleMessage
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import java.io.ByteArrayInputStream
 
 /** Receives safely parsed events from the in-page sync agent. */
 interface AgentEventListener {
@@ -48,6 +50,7 @@ class PlayerWebView @JvmOverloads constructor(
     private var lastKnownUrl: String? = null
     private var cinemaModeEnabled: Boolean = false
     private var forceSiteVolume: Boolean = false
+    private var builtInBlocking: Boolean = false
 
     init {
         addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -55,6 +58,13 @@ class PlayerWebView @JvmOverloads constructor(
     }
 
     fun setAgentListener(value: AgentEventListener?) { listener = value }
+
+    /**
+     * Turns the bundled host blocklist on or off for this WebView's subresource
+     * loads. DNS-based filtering is process-wide and handled by
+     * [AdBlockController], not here.
+     */
+    fun setBuiltInBlocking(enabled: Boolean) { builtInBlocking = enabled }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private fun configure() {
@@ -97,6 +107,15 @@ class PlayerWebView @JvmOverloads constructor(
                 val uri = request?.url ?: return false
                 // Stay within HTTP(S). Don't turn this into an arbitrary URI launcher.
                 return uri.scheme != "http" && uri.scheme != "https"
+            }
+
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                if (!builtInBlocking) return null
+                val url = request?.url ?: return null
+                if (url.scheme != "http" && url.scheme != "https") return null
+                // Never blank the document itself: the user asked for that page.
+                if (request.isForMainFrame) return null
+                return if (AdBlockFilter.isBlocked(context, url.host)) emptyResponse() else null
             }
 
             override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
@@ -247,6 +266,16 @@ class PlayerWebView @JvmOverloads constructor(
             if (message.length <= 1_024) listener?.onAgentLog(level.take(16), message)
         }
     }
+
+    /** A 204 with no body: the blocked subresource simply never arrives. */
+    private fun emptyResponse(): WebResourceResponse = WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        204,
+        "No Content",
+        emptyMap(),
+        ByteArrayInputStream(ByteArray(0)),
+    )
 
     private fun normalizeUrl(input: String): String? {
         val trimmed = input.trim().take(4_096)

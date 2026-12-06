@@ -21,10 +21,17 @@
 - [x] Room: chat panel
 - [x] Browser screen sharing the room's WebView
 
-## v0.2.6 — Dual-WebView session stability (current)
+## v0.2.7 — Site volume unmute
 
-- [x] Dual-WebView architecture: dedicated `playerWebView` in the room and separate `browserWebView` in the browser screen. Returning to the room no longer destroys or resets the player session.
-- [x] Fixed YouTube background-pause / 1-second auto-stop by isolating the video ancestor chain without making the host document invisible.
+- [x] Force the active site player unmuted at 100% volume when a video opens in the room (Android media volume untouched).
+
+## v0.2.8 — Ad blocking (current)
+
+- [x] Settings picker with four modes: Off / Built-in / DNS / Both.
+- [x] Built-in mode: `shouldInterceptRequest` matches subresource hosts against `assets/adblock-hosts.txt`.
+- [x] DNS mode: loopback proxy resolves through AdGuard DNS-over-HTTPS and `ProxyController` points the WebViews at it (Android 9+).
+- [x] Both mode: the two layers stacked.
+- [x] Privacy note in Settings states what the DNS provider can see.
 
 **Known gap:** the transport is still a local loopback, so two phones do not
 exchange messages yet. Everything on each phone works; the wire does not.
