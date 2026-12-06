@@ -2,32 +2,37 @@
 
 Synchronized watch-together for two people, on Android.
 
-Two separate phones, one movie, same moment. Cinesync loads a video page in an
-in-app browser, hooks whatever `<video>` element that page creates, and keeps the
-two players within a few hundred milliseconds of each other. You can also talk
-while you watch.
+Two phones, one movie, same moment. Cinesync loads a video page in an in-app
+browser, hooks whatever `<video>` element that page creates, and keeps the two
+players within a few hundred milliseconds of each other. You can also chat while
+you watch.
 
 Built for exactly two people at a distance — not a social platform.
 
 ---
 
-## Status
+## Screens
 
-Scaffold + design. Code compiles as a skeleton; the sync engine, WebView host and
-pairing flow are implemented in v1 scope described in [docs/ROADMAP.md](docs/ROADMAP.md).
+**First launch** asks for your name once. After that you always land on Home.
 
-## What it does
+**Home**
+- Settings button in the top-right corner.
+- **Create Room** — makes a new room and gives you a 6-character code.
+- **Join Room** — enter a code someone gave you.
+- **Recent Rooms** — the last 3 rooms this device created or joined.
 
-| Capability | v1 |
-|---|---|
-| Paste any video URL, both devices load it | yes |
-| Auto-detect and hook `<video>`/`<audio>` on the page | yes |
-| Sync play / pause / seek | yes |
-| Drift correction without jarring hard seeks | yes |
-| Manual "countdown sync" fallback when injection is blocked | yes |
-| Text chat | yes |
-| Voice call | v2 |
-| Screen-free "just audio" mode | v2 |
+**Room**
+- Thin top bar: back on the left, the room code in the middle, **copy** and
+  **browser** icons on the right.
+- A **16:9 video area** below the bar. The video surface deliberately ignores
+  touch, so a stray tap never disturbs playback.
+- A **controller** under the video: back 10s, play/pause, forward 10s, and a
+  zoom toggle that forces landscape.
+- A **chat** panel under the controller.
+
+**Browser** (from the browser icon) is a real browser with a URL bar, quick
+links, and an *Open in Player* button. It shares the room's WebView, so what
+you open here is what plays in the room.
 
 ## What it explicitly does not do
 
@@ -39,20 +44,27 @@ pairing flow are implemented in v1 scope described in [docs/ROADMAP.md](docs/ROA
 
 See [docs/LEGAL.md](docs/LEGAL.md) for the honest version of this.
 
+## Current status
+
+`v0.2.0` ships the full screen flow above. **Cross-device sync is not yet
+wired up**: rooms are created and joined, the player is hooked and controlled
+locally, but messages are not yet carried between two phones. That needs a relay
+both phones can reach, which is the next milestone (see
+[docs/ROADMAP.md](docs/ROADMAP.md)).
+
 ## Requirements
 
 - Android Studio Ladybug or newer
 - JDK 17
 - Android SDK 34, minSdk 26
-- A Firebase project (free Spark tier is enough) — see [docs/SETUP.md](docs/SETUP.md)
 
 ## Build
+
+Everything is built by GitHub Actions — see [docs/SETUP.md](docs/SETUP.md).
 
 ```bash
 git clone git@github.com:liton021/cinesync.git
 cd cinesync
-cp local.properties.example local.properties   # set sdk.dir
-# add app/google-services.json from Firebase (see docs/SETUP.md)
 ./gradlew :app:assembleDebug
 ```
 
@@ -61,10 +73,13 @@ cp local.properties.example local.properties   # set sdk.dir
 ```
 app/src/main/
   kotlin/dev/cinesync/
-    ui/            Compose screens (home, room, browser)
+    ui/            Compose screens and components
+      screens/     NameSetup, Home, Settings, Room, Browser
+      components/  PlaybackController, ChatPanel
+      theme/       colours and type scale
     web/           WebView host, JS bridge, injection
-    sync/          Room state, clock sync, drift correction
-    data/          Settings, room history, persistence
+    sync/          SyncEngine, clock sync, drift controller, protocol
+    data/          settings, profile, room history
   assets/
     sync-agent.js  injected into every frame
 docs/              product + engineering documents
@@ -72,14 +87,15 @@ docs/              product + engineering documents
 
 ## Documentation
 
-- [PRD](docs/PRD.md) — what and why, v1 scope, non-goals
+- [PRD](docs/PRD.md) — what and why, scope, non-goals
 - [Architecture](docs/ARCHITECTURE.md) — components, WebView strategy, data flow
 - [Sync Protocol](docs/SYNC_PROTOCOL.md) — message schema, clock sync, drift math
 - [Control Model](docs/CONTROL_MODEL.md) — both partners have equal control
-- [Roadmap](docs/ROADMAP.md) — v1 / v2 / v3
+- [UI Spec](docs/UI_SPEC.md) — the exact screen layout
+- [Roadmap](docs/ROADMAP.md) — what is next
 - [Setup](docs/SETUP.md) — GitHub Actions build and releases
 - [Legal](docs/LEGAL.md) — what this app can and cannot be used for
-- [Site Matrix](docs/SITE_MATRIX.md) — tested behavior by player type
+- [Site Matrix](docs/SITE_MATRIX.md) — tested behaviour by player type
 
 ## License
 

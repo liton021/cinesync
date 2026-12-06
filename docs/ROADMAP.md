@@ -1,44 +1,60 @@
 # Roadmap
 
-## v0.1.0 — First installable build
+## v0.1.0 — Foundation
 
 - [x] Product scope and non-goals
 - [x] Sync protocol and shared-control decision
 - [x] ABI split + universal APK plan
-- [ ] Pairing flow and room transport
-- [ ] WebView shell and sync agent
-- [ ] Basic shared playback controls
-- [ ] GitHub Actions build + downloadable release
+- [x] Gradle wrapper + GitHub Actions build
+- [x] WebView shell and sync agent
+- [x] Room create/join screens
+- [x] Release pipeline with downloadable APKs
 
-**Ship bar:** both devices can join a room, open the same user-supplied page, and
-sync play/pause/seek on a plain HTML5 player. The app builds in CI and attaches
-installable APKs to a GitHub Release.
+## v0.2.0 — The screen flow (current)
 
-## v0.2.0 — Make it a good evening
+- [x] Name on first launch
+- [x] Home: settings button (top-right), Create, Join
+- [x] Home: recent rooms list, last 3 entries
+- [x] Room: thin top bar with back, room code, copy and browser icons
+- [x] Room: 16:9 video area that ignores all touch input
+- [x] Room: controller with -10s, play/pause, +10s and landscape zoom
+- [x] Room: chat panel
+- [x] Browser screen sharing the room's WebView
 
-- Voice chat (WebRTC audio)
-- Better permission prompts and audio route selection
-- Reconnect polish and room expiry
-- Fullscreen playback and orientation handling
-- Manual countdown sync UI
-- A first-party site test matrix, filled in through real-device testing
+**Known gap:** the transport is still a local loopback, so two phones do not
+exchange messages yet. Everything on each phone works; the wire does not.
 
-## v0.3.0 — Reliable enough to forget about
+## v0.3.0 — The wire
 
-- NTP-style clock offset estimation
-- Gentle playback-rate drift correction
-- Buffering coordination (slower participant wins)
-- Persistent settings and last URL
-- Accessibility: TalkBack labels, reduced motion, larger tap targets
+- [ ] Real relay transport both phones can reach
+- [ ] Presence: show when the partner joins or leaves
+- [ ] Chat messages carried over the transport
+- [ ] Drift correction verified on two physical devices
+- [ ] Reconnect and resync
+
+### Transport options (decision needed)
+
+1. **Firebase Realtime Database** — free Spark tier, quickest path, needs a
+   Firebase project and `google-services.json`.
+2. **A small WebSocket relay** written and deployed by us (Cloudflare Workers,
+   Fly.io, Render). Full control, no vendor SDK, but needs a deployment.
+3. **WebRTC data channel** — lowest latency, but still needs a signalling
+   channel, so it does not remove the need for one of the above.
+
+## v0.4.0 — Comfortable
+
+- [ ] Voice chat (WebRTC audio)
+- [ ] Manual countdown-sync UI for sites that block injection
+- [ ] Fullscreen and orientation polish
+- [ ] Playback rate control
 
 ## v1.0.0 — Couple-ready
 
-- End-to-end encrypted room messages
-- Hardened room codes and rate limits
-- Test on Android 8 through current Android releases
-- App signing key backup and stable update path
-- Privacy and data-retention review
-- Reproducible release notes and checksums
+- [ ] End-to-end encrypted room messages
+- [ ] Hardened room codes and rate limits
+- [ ] Tested across Android 8 to current
+- [ ] Stable release signing key with a documented backup
+- [ ] Privacy and data-retention review
 
 ## Explicitly out of scope
 
