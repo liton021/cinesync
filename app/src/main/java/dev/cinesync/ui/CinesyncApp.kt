@@ -10,6 +10,9 @@ import dev.cinesync.data.SettingsRepository
 import dev.cinesync.sync.PlayerCommand
 import dev.cinesync.sync.PlayerState
 import dev.cinesync.sync.SyncEngine
+import dev.cinesync.sync.signaling.FirebaseConfig
+import dev.cinesync.sync.signaling.FirebaseRoomTransport
+import dev.cinesync.sync.signaling.RoomTransport
 import dev.cinesync.ui.components.ChatMessage
 import dev.cinesync.ui.screens.BrowserScreen
 import dev.cinesync.ui.screens.HomeScreen
@@ -46,11 +49,23 @@ fun CinesyncApp() {
         PlayerWebView(context).apply { loadBlank() }
     }
 
-    val engine = remember {
+    val displayName = profile.name.ifBlank { "Movie fan" }
+
+    // The Firebase relay is used only when assets/firebase-config.json exists.
+    // Without it the app keeps the honest single-device behaviour.
+    val relayConfigured = remember { FirebaseConfig.isConfigured(context) }
+
+    val engine = remember(displayName, relayConfigured) {
+        val transport: RoomTransport = if (relayConfigured) {
+            FirebaseRoomTransport(context) { displayName }
+        } else {
+            LocalRoomTransport()
+        }
         SyncEngine(
             player = playerWebView,
-            transport = LocalRoomTransport(),
+            transport = transport,
             scope = scope,
+            displayName = displayName,
         )
     }
 
@@ -76,6 +91,15 @@ fun CinesyncApp() {
     var contentUrl by remember { mutableStateOf<String?>(null) }
     val chatMessages = remember { mutableStateListOf<ChatMessage>() }
     var messageCounter by remember { mutableLongStateOf(0L) }
+    var relayWarningShown by remember { mutableStateOf(false) }
+
+    // Says once per launch that rooms are device-local until a relay is configured.
+    val warnIfNoRelay = {
+        if (!relayConfigured && !relayWarningShown) {
+            relayWarningShown = true
+            engine.showMessage("No relay configured yet — this room only exists on this phone.")
+        }
+    }
 
     val leaveRoom = {
         engine.leave()
@@ -157,6 +181,7 @@ fun CinesyncApp() {
                 val code = generateRoomCode()
                 scope.launch {
                     engine.createRoom(code)
+                    warnIfNoRelay()
                     settings.recordRoom(code, wasHost = true)
                     activeRoom = ActiveRoom(code, isHost = true)
                     contentUrl = null
@@ -167,6 +192,7 @@ fun CinesyncApp() {
                 if (code.isNotBlank()) {
                     scope.launch {
                         engine.joinRoom(code)
+                        warnIfNoRelay()
                         settings.recordRoom(code, wasHost = false)
                         activeRoom = ActiveRoom(code, isHost = false)
                         contentUrl = null

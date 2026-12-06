@@ -3,8 +3,9 @@
 ## Build system
 
 **Every build runs on GitHub Actions**, not the local sandbox. The workflow uses
-GitHub-hosted Ubuntu runners with the Android SDK installed by
-`android-actions/setup-android` and JDK 17.
+GitHub-hosted Ubuntu runners with the preinstalled Android SDK and Temurin JDK 17.
+Do not add `android-actions/setup-android`: its `tools` package no longer exists
+and the action fails before the build starts.
 
 ## Continuous integration
 
@@ -44,6 +45,57 @@ space when the app or its native dependencies contain ABI-specific libraries.
 
 **Expected outcome:** as the codebase grows, each split APK excludes native
 libraries for other architectures. The universal APK always includes all ABIs.
+
+## Relay (Firebase Realtime Database)
+
+Cross-device play needs a relay both phones can reach. Cinesync uses a Firebase
+Realtime Database over its REST + event-stream API, so there is no Firebase SDK
+and no `google-services.json` to wire in.
+
+1. Create a project in the [Firebase console](https://console.firebase.google.com/).
+2. **Build → Realtime Database → Create database.** Pick a region and start in
+   locked mode; you will set rules in step 5.
+3. Copy the database URL (`https://<project>-default-rtdb.<region>.firebasedatabase.app`
+   or the legacy `...firebaseio.com` form).
+4. **Project settings → General → Your apps → Web app** (create one if needed) and
+   copy the `apiKey`.
+5. Write `app/src/main/assets/firebase-config.json` (template:
+   `firebase-config.example.json`):
+
+   ```json
+   {
+     "databaseUrl": "https://your-project-default-rtdb.firebaseio.com",
+     "apiKey": "AIzaSy..."
+   }
+   ```
+
+6. Set rules that let a room code work while keeping the database closed:
+
+   ```json
+   {
+     "rules": {
+       "rooms": {
+         "$code": {
+           ".read": true,
+           ".write": true
+         }
+       }
+     }
+   }
+   ```
+
+   This is deliberately permissive: **the 6-character room code is the only thing
+   keeping a room private**, and anyone who knows it can read and write that room.
+   Tighten this (Firebase Auth, per-room tokens, rate limits) before using the app
+   for anything sensitive.
+
+7. Rebuild and install the same ABI variant on both phones. The file is an asset,
+   so it must be present at build time; the app reads it at launch.
+8. Verify: create a room on one phone, join the code on the other, send a chat
+   message, then press play on either phone.
+
+Without the file the app still builds and runs, but rooms stay device-local and the
+UI says so once per launch.
 
 ## Signing and updates
 

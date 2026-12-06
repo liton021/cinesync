@@ -11,3 +11,6 @@ captures/
 *.keystore
 !debug.keystore
 app/google-services.json
+
+# Local relay credentials (never commit)
+app/src/main/assets/firebase-config.json

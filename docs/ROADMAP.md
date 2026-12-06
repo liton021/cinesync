@@ -25,7 +25,7 @@
 
 - [x] Force the active site player unmuted at 100% volume when a video opens in the room (Android media volume untouched).
 
-## v0.2.8 — Ad blocking (current)
+## v0.2.8 — Ad blocking
 
 - [x] Settings picker with four modes: Off / Built-in / DNS / Both.
 - [x] Built-in mode: `shouldInterceptRequest` matches subresource hosts against `assets/adblock-hosts.txt`.
@@ -33,24 +33,32 @@
 - [x] Both mode: the two layers stacked.
 - [x] Privacy note in Settings states what the DNS provider can see.
 
-**Known gap:** the transport is still a local loopback, so two phones do not
-exchange messages yet. Everything on each phone works; the wire does not.
+## v0.2.9 — The wire (current)
 
-## v0.3.0 — The wire
+- [x] `FirebaseRoomTransport`: messages published with POST, received over the Realtime Database event stream (SSE), presence under `/rooms/<code>/presence`.
+- [x] `FirebaseConfig` reads `assets/firebase-config.json`; without it the app falls back to `LocalRoomTransport` and says so once per launch.
+- [x] Setup steps and database rules in [SETUP.md](SETUP.md#relay-firebase-realtime-database).
+- [ ] Two-phone verification: drift, reconnect, chat, presence.
 
-- [ ] Real relay transport both phones can reach
-- [ ] Presence: show when the partner joins or leaves
-- [ ] Chat messages carried over the transport
+**Known gap:** the transport is real, but it has not been exercised on two
+physical devices yet, and the database rules are intentionally permissive.
+
+## v0.3.0 — Presence and polish
+
+- [ ] Presence: show when the partner joins or leaves (the transport already writes presence; the UI does not read it yet)
+- [ ] Chat messages carried over the transport in the room UI
 - [ ] Drift correction verified on two physical devices
-- [ ] Reconnect and resync
+- [ ] Reconnect and resync after a dropped relay
+- [ ] Tighten database rules (Firebase Auth or per-room tokens)
 
-### Transport options (decision needed)
+### Transport decision (made in v0.2.9)
 
-1. **Firebase Realtime Database** — free Spark tier, quickest path, needs a
-   Firebase project and `google-services.json`.
-2. **A small WebSocket relay** written and deployed by us (Cloudflare Workers,
+**Firebase Realtime Database**, used over its REST + event-stream API (no SDK, no
+`google-services.json`). Options that were rejected for now:
+
+1. **A small WebSocket relay** written and deployed by us (Cloudflare Workers,
    Fly.io, Render). Full control, no vendor SDK, but needs a deployment.
-3. **WebRTC data channel** — lowest latency, but still needs a signalling
+2. **WebRTC data channel** — lowest latency, but still needs a signalling
    channel, so it does not remove the need for one of the above.
 
 ## v0.4.0 — Comfortable
