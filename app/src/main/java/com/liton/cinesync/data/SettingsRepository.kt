@@ -1,0 +1,94 @@
+package com.liton.cinesync.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.settingsStore by preferencesDataStore(name = "cinesync_settings")
+
+/** User profile as stored on the device. */
+data class Profile(
+    val loaded: Boolean,
+    val name: String,
+)
+
+/** One entry of the "recent rooms" list shown on the home screen. */
+data class RoomHistoryEntry(
+    val code: String,
+    val timestamp: Long,
+    val wasHost: Boolean,
+)
+
+class SettingsRepository(context: Context) {
+
+    private val store = context.settingsStore
+
+    private companion object {
+        val DISPLAY_NAME = stringPreferencesKey("display_name")
+        val ROOM_HISTORY = stringPreferencesKey("room_history")
+        val AD_BLOCK = stringPreferencesKey("ad_block_mode")
+
+        const val MAX_HISTORY = 3
+
+        /** Record separator. */
+        const val RECORD_SEP = "\n"
+
+        /** Field separator inside one record. */
+        const val FIELD_SEP = "|"
+    }
+
+    val profile: Flow<Profile> =
+        store.data.map { Profile(loaded = true, name = it[DISPLAY_NAME]?.trim().orEmpty()) }
+
+    val roomHistory: Flow<List<RoomHistoryEntry>> =
+        store.data.map { prefs -> parseHistory(prefs[ROOM_HISTORY]) }
+
+    val adBlockMode: Flow<AdBlockMode> =
+        store.data.map { prefs -> AdBlockMode.fromId(prefs[AD_BLOCK]) }
+
+    suspend fun setDisplayName(name: String) {
+        store.edit {
+            it[DISPLAY_NAME] = name.trim().take(40)
+        }
+    }
+
+    suspend fun setAdBlockMode(mode: AdBlockMode) {
+        store.edit { prefs -> prefs[AD_BLOCK] = mode.id }
+    }
+
+    /** Records a room visit, keeping only the most recent [MAX_HISTORY]. */
+    suspend fun recordRoom(code: String, wasHost: Boolean) {
+        store.edit { prefs ->
+            val existing = parseHistory(prefs[ROOM_HISTORY])
+                .filterNot { it.code.equals(code, ignoreCase = true) }
+
+            val updated = (listOf(
+                RoomHistoryEntry(code.uppercase(), System.currentTimeMillis(), wasHost)
+            ) + existing)
+                .sortedByDescending { it.timestamp }
+                .take(MAX_HISTORY)
+
+            prefs[ROOM_HISTORY] = updated.joinToString(RECORD_SEP) { entry ->
+                "${entry.code}$FIELD_SEP${entry.timestamp}$FIELD_SEP${if (entry.wasHost) "h" else "g"}"
+            }
+        }
+    }
+
+    private fun parseHistory(raw: String?): List<RoomHistoryEntry> {
+        val text = raw.orEmpty()
+        if (text.isBlank()) return emptyList()
+        return text.split(RECORD_SEP)
+            .mapNotNull { line ->
+                val parts = line.split(FIELD_SEP)
+                if (parts.size < 2) return@mapNotNull null
+                val ts = parts[1].toLongOrNull() ?: 0L
+                val host = parts.getOrNull(2) == "h"
+                RoomHistoryEntry(parts[0], ts, host)
+            }
+            .sortedByDescending { it.timestamp }
+            .take(MAX_HISTORY)
+    }
+}

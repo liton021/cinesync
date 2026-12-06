@@ -43,23 +43,17 @@
 **Known gap:** the transport is real, but it has not been exercised on two
 physical devices yet, and the database rules are intentionally permissive.
 
-## v0.3.0 — Presence and polish
+## v0.3.0 — Identity, updates and polish (current)
 
+- [x] Application id `com.liton.cinesync`, app name **CineSync**.
+- [x] One committed signing key, so releases install over the previous version.
+- [x] In-app update card: check GitHub releases, download the ABI-matching APK, hand it to the installer.
+- [x] Firebase config derived from the project's `google-services.json` (REST, no SDK), with Realtime Database URL discovery.
 - [ ] Presence: show when the partner joins or leaves (the transport already writes presence; the UI does not read it yet)
 - [ ] Chat messages carried over the transport in the room UI
 - [ ] Drift correction verified on two physical devices
 - [ ] Reconnect and resync after a dropped relay
 - [ ] Tighten database rules (Firebase Auth or per-room tokens)
-
-### Transport decision (made in v0.2.9)
-
-**Firebase Realtime Database**, used over its REST + event-stream API (no SDK, no
-`google-services.json`). Options that were rejected for now:
-
-1. **A small WebSocket relay** written and deployed by us (Cloudflare Workers,
-   Fly.io, Render). Full control, no vendor SDK, but needs a deployment.
-2. **WebRTC data channel** — lowest latency, but still needs a signalling
-   channel, so it does not remove the need for one of the above.
 
 ## v0.4.0 — Comfortable
 
@@ -67,6 +61,7 @@ physical devices yet, and the database rules are intentionally permissive.
 - [ ] Manual countdown-sync UI for sites that block injection
 - [ ] Fullscreen and orientation polish
 - [ ] Playback rate control
+- [ ] Presence timeout on the relay (presence nodes are written but never expired)
 
 ## v1.0.0 — Couple-ready
 

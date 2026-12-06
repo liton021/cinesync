@@ -6,15 +6,15 @@ plugins {
 }
 
 android {
-    namespace = "dev.cinesync"
+    namespace = "com.liton.cinesync"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "dev.cinesync"
+        applicationId = "com.liton.cinesync"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.2.9"
+        versionCode = 12
+        versionName = "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -34,6 +34,22 @@ android {
         }
     }
 
+    // One committed signing key for every release, so a new APK installs over
+    // the previous one. CI used to generate a fresh debug key per run, which is
+    // why Android kept answering INSTALL_FAILED_UPDATE_INCOMPATIBLE.
+    // The repo is private and personal, so the key lives with the code.
+    signingConfigs {
+        create("release") {
+            val keystoreFile = rootProject.file("keystore/cinesync-release.jks")
+            if (keystoreFile.exists()) {
+                storeFile = keystoreFile
+                storePassword = "REDACTED"
+                keyAlias = "cinesync"
+                keyPassword = "REDACTED"
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -47,8 +63,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Debug-signed for personal sideloading unless CI injects a keystore.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (rootProject.file("keystore/cinesync-release.jks").exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

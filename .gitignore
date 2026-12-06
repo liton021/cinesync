@@ -12,5 +12,4 @@ captures/
 !debug.keystore
 app/google-services.json
 
-# Local relay credentials (never commit)
-app/src/main/assets/firebase-config.json
+# Google Services file is not used: Firebase is talked to over REST.

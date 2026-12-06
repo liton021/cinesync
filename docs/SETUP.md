@@ -99,23 +99,34 @@ UI says so once per launch.
 
 ## Signing and updates
 
-The initial workflow signs with Gradle's debug signing config so the APK can be
-installed for personal testing. This is intentionally not a store-grade release
-key. Anyone with a copy of the public repo could produce a debug-signed APK, so
-it is not suitable for a public distribution channel.
+Releases are signed with a single committed key, `keystore/cinesync-release.jks`
+(alias `cinesync`, password `REDACTED`). That is what makes an in-place update
+possible: Android only accepts a new APK over an older one when both are signed
+with the same key.
 
-Before sharing releases widely, create a private release keystore, then configure
-GitHub repository secrets (`CINESYNC_KEYSTORE_BASE64`, `CINESYNC_KEY_ALIAS`,
-`CINESYNC_KEY_PASSWORD`, `CINESYNC_STORE_PASSWORD`) and wire them into the
-release workflow. Keep a safe offline backup of the keystore and passwords.
-Without the same release key, Android will refuse to update an installed build.
+Keep the keystore in the repo and keep a backup. If the key is ever lost, every
+future build becomes a different app and needs a manual uninstall first. The repo
+is private and personal, which is why the key and its password live alongside the
+code; do not copy this pattern to a public repository — put the keystore in
+repository secrets and inject it in CI instead.
+
+Notes:
+
+- The `debug` build type keeps `applicationIdSuffix = ".debug"`, so a debug APK is
+  a separate app from the release build and never collides with it.
+- Builds up to `v0.2.9` were signed with a throwaway debug key generated per CI
+  run. Installing `v0.3.0` over one of those needs one uninstall; after that,
+  updates install over each other.
+- Application id is `com.liton.cinesync` and must stay identical for every
+  release, otherwise Android treats the build as a different app.
 
 ## Install an APK
 
 1. Download the matching APK from the private GitHub Release page.
 2. Transfer it to the Android phone.
 3. Open it; if Android asks, allow installs from that file manager/browser.
-4. Install. On a later release, download the same ABI variant to update.
+4. Install. On a later release, download the same ABI variant to update, or use
+   **Settings → Updates** inside the app.
 
 ## Private repo behavior
 

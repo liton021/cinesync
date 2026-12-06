@@ -1,4 +1,4 @@
-# Cinesync
+# CineSync
 
 Synchronized watch-together for two people, on Android.
 
@@ -88,6 +88,20 @@ volume to 100%. Android system/media volume is never changed.
 
 **Still unverified on two physical devices:** end-to-end sync quality (drift,
 reconnect) needs a real two-phone test with the relay configured.
+
+## Updates
+
+Settings has an **Updates** card: it asks GitHub for the latest release, compares
+versions, downloads the matching APK for the phone's ABI and hands it to the
+system installer. Because the repository is private, this needs a read-only
+GitHub token in `assets/firebase-config.json` (`githubToken`); without it the card
+says so and you can still download releases manually.
+
+Every release is signed with the same committed key
+(`keystore/cinesync-release.jks`), so a new APK installs straight over the old one.
+Earlier builds were signed with a throwaway CI debug key, which is why updates
+kept failing with a package/signature conflict — that one-time uninstall is the
+last one you need.
 
 ## Requirements
 
