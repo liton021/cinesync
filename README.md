@@ -92,6 +92,7 @@ docs/              product + engineering documents
 - [Sync Protocol](docs/SYNC_PROTOCOL.md) — message schema, clock sync, drift math
 - [Control Model](docs/CONTROL_MODEL.md) — both partners have equal control
 - [UI Spec](docs/UI_SPEC.md) — the exact screen layout
+- [UI Feedback](docs/UI_FEEDBACK.md) — screenshot issue and fix status
 - [Roadmap](docs/ROADMAP.md) — what is next
 - [Setup](docs/SETUP.md) — GitHub Actions build and releases
 - [Legal](docs/LEGAL.md) — what this app can and cannot be used for
