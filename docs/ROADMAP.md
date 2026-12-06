@@ -43,17 +43,12 @@
 **Known gap:** the transport is real, but it has not been exercised on two
 physical devices yet, and the database rules are intentionally permissive.
 
-## v0.3.0 — Identity, updates and polish (current)
+## v0.3.3 — Relay auth fix and playback diagnostics (current)
 
-- [x] Application id `com.liton.cinesync`, app name **CineSync**.
-- [x] One committed signing key, so releases install over the previous version.
-- [x] In-app update card: check GitHub releases, download the ABI-matching APK, hand it to the installer.
-- [x] Firebase config derived from the project's `google-services.json` (REST, no SDK), with Realtime Database URL discovery.
-- [ ] Presence: show when the partner joins or leaves (the transport already writes presence; the UI does not read it yet)
-- [ ] Chat messages carried over the transport in the room UI
-- [ ] Drift correction verified on two physical devices
-- [ ] Reconnect and resync after a dropped relay
-- [ ] Tighten database rules (Firebase Auth or per-room tokens)
+- [x] Remove API-key `auth` query from RTDB app requests. Firebase SSE rejected it with 401 even though room rules permit access.
+- [x] Poll the active WebView player state while a room is open.
+- [x] Add optional playback/partner diagnostics in Settings → Playback.
+- [ ] Verify play/pause delivery and playback behavior on two physical phones.
 
 ## v0.4.0 — Comfortable
 

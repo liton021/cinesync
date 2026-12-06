@@ -36,9 +36,11 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     displayName: String,
     adBlockMode: AdBlockMode,
+    syncDebug: Boolean,
     onBack: () -> Unit,
     onRename: (String) -> Unit,
     onAdBlockModeChange: (AdBlockMode) -> Unit,
+    onSyncDebugChange: (Boolean) -> Unit,
 ) {
     var name by remember(displayName) { mutableStateOf(displayName) }
     var editingName by remember { mutableStateOf(false) }
@@ -127,7 +129,37 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(26.dp))
             SectionLabel("PLAYBACK")
-            PlaceholderCard("Sync tolerance, drift correction and manual-mode preferences will live here.")
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = InkRaised,
+                border = BorderStroke(1.dp, InkBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Show sync diagnostics", style = CineType.Body, color = TextPrimary)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Playback position, hook count and partner presence, shown under the video.",
+                            style = CineType.Caption,
+                            color = TextDisabled,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = syncDebug,
+                        onCheckedChange = onSyncDebugChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Ink,
+                            checkedTrackColor = Violet,
+                        ),
+                    )
+                }
+            }
 
             Spacer(Modifier.height(26.dp))
             SectionLabel("AD BLOCKING")

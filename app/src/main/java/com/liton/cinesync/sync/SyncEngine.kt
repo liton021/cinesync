@@ -132,6 +132,9 @@ class SyncEngine(
         lastPlaying = true
         lastRoomPositionMs = positionMs
         lastRoomTimestamp = clock.localToRoom(now())
+        _state.value = _state.value.copy(
+            localPlayer = _state.value.localPlayer.copy(positionMs = positionMs, paused = false)
+        )
         player.send(PlayerCommand.Play)
         scope.launch { send(MessageType.PLAY, Payload(pos = positionMs, rate = _state.value.localPlayer.rate)) }
     }
@@ -142,6 +145,9 @@ class SyncEngine(
         lastPlaying = false
         lastRoomPositionMs = positionMs
         lastRoomTimestamp = clock.localToRoom(now())
+        _state.value = _state.value.copy(
+            localPlayer = _state.value.localPlayer.copy(positionMs = positionMs, paused = true)
+        )
         player.send(PlayerCommand.Pause)
         scope.launch { send(MessageType.PAUSE, Payload(pos = positionMs)) }
     }

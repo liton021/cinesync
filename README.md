@@ -80,14 +80,15 @@ sensitive.
 
 ## Current status
 
-`v0.2.9` adds the Firebase relay, so two phones can finally exchange messages:
-play/pause/seek, chat, presence and clock sync all travel over the room. It also
-keeps `v0.2.8` ad blocking (built-in host list, AdGuard DNS-over-HTTPS, or both)
-and the `v0.2.7` fix that unmutes the active site player and raises its own
-volume to 100%. Android system/media volume is never changed.
+`v0.3.3` removes the invalid API-key `auth` parameter from Realtime Database
+requests. Firebase accepts the public room rules without it, and its SSE endpoint
+rejects an API key as an auth token, which caused the 401 and prevented incoming
+play/pause commands from reaching the other phone. This build also polls the
+active player state while in a room and offers optional diagnostics under
+Settings → Playback.
 
-**Still unverified on two physical devices:** end-to-end sync quality (drift,
-reconnect) needs a real two-phone test with the relay configured.
+The 401 fix should restore cross-device command delivery. Play/pause still needs
+your two-phone retest because playback policies differ by video site.
 
 ## Updates
 

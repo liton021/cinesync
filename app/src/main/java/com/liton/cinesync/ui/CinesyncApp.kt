@@ -23,6 +23,7 @@ import com.liton.cinesync.ui.screens.SettingsScreen
 import com.liton.cinesync.web.AgentEventListener
 import com.liton.cinesync.web.AdBlockController
 import com.liton.cinesync.web.PlayerWebView
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class Screen { HOME, SETTINGS, ROOM, BROWSER }
@@ -75,6 +76,9 @@ fun CinesyncApp() {
     val adBlockMode by remember { settings.adBlockMode }
         .collectAsStateWithLifecycle(initialValue = AdBlockMode.OFF)
 
+    val syncDebug by remember { settings.syncDebug }
+        .collectAsStateWithLifecycle(initialValue = false)
+
     // Built-in filtering is per WebView; DNS-backed modes re-point every WebView
     // in the process at the loopback DoH proxy (see AdBlockController).
     LaunchedEffect(adBlockMode) {
@@ -92,6 +96,17 @@ fun CinesyncApp() {
     var contentUrl by remember { mutableStateOf<String?>(null) }
     val chatMessages = remember { mutableStateListOf<ChatMessage>() }
     var messageCounter by remember { mutableLongStateOf(0L) }
+
+    // The in-page agent reports on media events only; when a site's own player is
+    // used nothing arrives. Polling keeps the play/pause button's state fresh.
+    LaunchedEffect(engine) {
+        while (true) {
+            delay(1_500)
+            if (screen == Screen.ROOM && contentUrl != null) {
+                playerWebView.send(PlayerCommand.GetState)
+            }
+        }
+    }
 
     // Chat lines arriving from the partner are appended to the same list the
     // local messages use, so the panel needs no separate remote state.
@@ -222,6 +237,7 @@ fun CinesyncApp() {
         Screen.SETTINGS -> SettingsScreen(
             displayName = profile.name,
             adBlockMode = adBlockMode,
+            syncDebug = syncDebug,
             onBack = { screen = Screen.HOME },
             onRename = { newName ->
                 scope.launch {
@@ -231,6 +247,11 @@ fun CinesyncApp() {
             onAdBlockModeChange = { mode ->
                 scope.launch {
                     settings.setAdBlockMode(mode)
+                }
+            },
+            onSyncDebugChange = { enabled ->
+                scope.launch {
+                    settings.setSyncDebug(enabled)
                 }
             },
         )
@@ -250,6 +271,7 @@ fun CinesyncApp() {
                     partnerPresent = uiState.partnerPresent,
                     partnerName = uiState.partnerName,
                     relayReady = relayConfigured,
+                    debugEnabled = syncDebug,
                     onBack = leaveRoom,
                     onOpenBrowser = { screen = Screen.BROWSER },
                     onTogglePlay = {

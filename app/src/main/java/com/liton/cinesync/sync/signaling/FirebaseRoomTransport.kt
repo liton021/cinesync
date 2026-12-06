@@ -29,7 +29,6 @@ import kotlinx.serialization.json.put
 import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.util.UUID
 
 /**
@@ -61,7 +60,6 @@ internal class FirebaseRoomTransport(
     // Resolved lazily: the first lookup may probe several hostnames over the
     // network, which must not happen while the composition is building the UI.
     private val baseUrl: String? by lazy { FirebaseConfig.databaseUrl(appContext) }
-    private val apiKey: String? by lazy { FirebaseConfig.load(appContext)?.apiKey }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val clientId: String = UUID.randomUUID().toString()
@@ -200,10 +198,7 @@ internal class FirebaseRoomTransport(
     /** Last [HISTORY_LIMIT] chat messages, oldest first. Blocking, IO thread only. */
     private fun loadChatHistory(code: String): List<SyncMessage> {
         val base = baseUrl ?: return emptyList()
-        val query = buildString {
-            apiKey?.let { append("auth=${URLEncoder.encode(it, "UTF-8")}&") }
-            append("orderBy=%22%24key%22&limitToLast=$HISTORY_LIMIT")
-        }
+        val query = "orderBy=%22%24key%22&limitToLast=$HISTORY_LIMIT"
         val connection = try {
             (URL("$base/rooms/$code/messages.json?$query").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -239,7 +234,7 @@ internal class FirebaseRoomTransport(
     /** Blocking server-sent-events reader; call from a background thread. */
     private fun streamMessages(code: String, onEvent: (RoomEvent) -> Unit) {
         val base = baseUrl ?: return
-        val url = URL("$base/rooms/$code/messages.json${authParam()}")
+        val url = URL("$base/rooms/$code/messages.json")
         val connection = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             setRequestProperty("accept", "text/event-stream")
@@ -328,15 +323,10 @@ internal class FirebaseRoomTransport(
         onEvent(RoomEvent.Message(message))
     }
 
-    private fun authParam(): String {
-        val key = apiKey ?: return ""
-        return "?auth=${URLEncoder.encode(key, "UTF-8")}"
-    }
-
     /** Returns the response body on 2xx, or null on any failure. */
     private fun request(method: String, path: String, body: String?): String? {
         val base = baseUrl ?: return null
-        val connection = (URL("$base$path${authParam()}").openConnection() as HttpURLConnection).apply {
+        val connection = (URL("$base$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS

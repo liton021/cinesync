@@ -249,9 +249,8 @@ class PlayerWebView @JvmOverloads constructor(
                                 paused = p["paused"]?.jsonPrimitive?.content != "false",
                                 rate = p["rate"]?.jsonPrimitive?.content?.toFloatOrNull() ?: 1f,
                                 stalled = p["stalled"]?.jsonPrimitive?.content == "true",
-                                hooked = true,
-                                hookCount = p["hooks"]?.jsonPrimitive?.intOrNull ?: 1,
-                            )
+                                hookCount = p["hooks"]?.jsonPrimitive?.intOrNull ?: 0,
+                            ).let { parsed -> parsed.copy(hooked = parsed.hookCount > 0) }
                             listener?.onPlayerState(state)
                         }
                     }

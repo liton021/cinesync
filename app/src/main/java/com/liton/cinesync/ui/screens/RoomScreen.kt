@@ -52,6 +52,7 @@ fun RoomScreen(
     partnerPresent: Boolean,
     partnerName: String?,
     relayReady: Boolean,
+    debugEnabled: Boolean,
     onBack: () -> Unit,
     onOpenBrowser: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -186,7 +187,7 @@ fun RoomScreen(
 
             // ── Controller ─────────────────────────────────────────────────
             PlaybackController(
-                playing = !playerState.paused && playerState.hooked,
+                playing = !playerState.paused,
                 positionMs = playerState.positionMs,
                 durationMs = playerState.durationMs,
                 landscape = landscape,
@@ -201,6 +202,18 @@ fun RoomScreen(
                     }
                 },
             )
+
+            if (debugEnabled) {
+                Text(
+                    text = "Player ${if (playerState.hooked) "hooked (${playerState.hookCount})" else "not hooked"} · " +
+                        "${playerState.positionMs / 1_000}s / ${playerState.durationMs / 1_000}s · " +
+                        "${if (playerState.paused) "paused" else "playing"} · " +
+                        "partner ${if (partnerPresent) "online" else "waiting"}",
+                    style = CineType.Caption,
+                    color = TextDisabled,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                )
+            }
 
             statusMessage?.let { message ->
                 Surface(
