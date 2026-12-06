@@ -47,6 +47,7 @@ class PlayerWebView @JvmOverloads constructor(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private var lastKnownUrl: String? = null
     private var cinemaModeEnabled: Boolean = false
+    private var forceSiteVolume: Boolean = false
 
     init {
         addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -130,6 +131,10 @@ class PlayerWebView @JvmOverloads constructor(
                 "window.__cinesync&&window.__cinesync.setCinemaMode($cinemaModeEnabled);",
                 null,
             )
+            webView.evaluateJavascript(
+                "window.__cinesync&&window.__cinesync.setForceAudible($forceSiteVolume);",
+                null,
+            )
         } catch (e: Exception) {
             listener?.onAgentLog("ERROR", "Agent injection failed: ${e.message}")
         }
@@ -153,6 +158,12 @@ class PlayerWebView @JvmOverloads constructor(
     fun setCinemaMode(enabled: Boolean) {
         cinemaModeEnabled = enabled
         webView.evaluateJavascript("window.__cinesync&&window.__cinesync.setCinemaMode($enabled);", null)
+    }
+
+    /** Sets HTML media volume/mute state, without changing Android system volume. */
+    fun setSiteVolumeMax(enabled: Boolean) {
+        forceSiteVolume = enabled
+        webView.evaluateJavascript("window.__cinesync&&window.__cinesync.setForceAudible($enabled);", null)
     }
 
     fun reload() = webView.reload()

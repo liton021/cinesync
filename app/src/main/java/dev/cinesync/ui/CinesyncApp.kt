@@ -62,6 +62,8 @@ fun CinesyncApp() {
 
     val leaveRoom = {
         engine.leave()
+        playerWebView.setSiteVolumeMax(false)
+        playerWebView.setCinemaMode(false)
         activeRoom = null
         contentUrl = null
         chatMessages.clear()
@@ -224,6 +226,7 @@ fun CinesyncApp() {
             onBackToRoom = returnToRoomFromBrowser,
             onOpenInPlayer = { url ->
                 contentUrl = url
+                playerWebView.setSiteVolumeMax(true)
                 playerWebView.setCinemaMode(true)
                 engine.loadUrl(url)
                 screen = Screen.ROOM

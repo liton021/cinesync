@@ -18,6 +18,7 @@
   var lastStalled = false;
   var userRate = 1.0;
   var cinemaModeEnabled = false;
+  var forceAudible = false;
   var lastCinemaReport = null;
   var cinemaAvailable = false;
   var cinemaWatchdog = null;
@@ -60,16 +61,44 @@
     return best;
   }
 
+  function ensureAudible(el) {
+    if (!forceAudible || !el || (el !== primary && pickPrimary() !== el)) return;
+    try {
+      if (el.muted) el.muted = false;
+      if (typeof el.volume === 'number' && el.volume < 1.0) el.volume = 1.0;
+    } catch (e) {
+      log('site volume control unavailable: ' + e);
+    }
+
+    // Some HTML5 players re-apply mute/volume after their own UI initializes.
+    // Retry briefly after user selects the video for the room, then stop enforcing
+    // it so a user's later volume choice remains respected.
+    var tries = 0;
+    function retry() {
+      if (!forceAudible || !el.isConnected || tries++ >= 12) return;
+      try {
+        if (el.muted) el.muted = false;
+        if (typeof el.volume === 'number' && el.volume < 1.0) el.volume = 1.0;
+      } catch (e) {}
+      setTimeout(retry, 250);
+    }
+    setTimeout(retry, 250);
+  }
+
   function attach(el) {
     for (var i = 0; i < hooked.length; i++) if (hooked[i].el === el) return;
     var meta = { playWrapped: false };
     hooked.push({ el: el, meta: meta });
+    ensureAudible(el);
 
     function changed() {
-      if (pickPrimary() === el) report('state', true);
+      if (pickPrimary() === el) {
+        ensureAudible(el);
+        report('state', true);
+      }
     }
 
-    ['play', 'pause', 'playing', 'ended', 'ratechange'].forEach(function (ev) {
+    ['play', 'pause', 'playing', 'ended', 'ratechange', 'volumechange'].forEach(function (ev) {
       el.addEventListener(ev, changed, true);
     });
     ['seeking', 'seeked', 'waiting', 'stalled'].forEach(function (ev) {
@@ -167,6 +196,7 @@
       var p = pickPrimary();
       if (p && p !== primary) {
         primary = p;
+        ensureAudible(p);
         report('primary', true);
       }
       applyCinemaMode();
@@ -211,6 +241,13 @@
   var api = {
     getState: function () { return JSON.stringify(snapshot() || {}); },
 
+    setForceAudible: function (enabled) {
+      forceAudible = !!enabled;
+      var el = primary && primary.isConnected ? primary : pickPrimary();
+      ensureAudible(el);
+      return forceAudible;
+    },
+
     setCinemaMode: function (enabled) {
       cinemaModeEnabled = !!enabled;
       if (cinemaWatchdog) clearTimeout(cinemaWatchdog);
@@ -226,6 +263,7 @@
 
     play: function () {
       withMedia(function (el) {
+        ensureAudible(el);
         var p = el.play();
         if (p && p.catch) p.catch(function (e) {
           post('blocked', { reason: String(e) });
@@ -242,6 +280,7 @@
 
     playAt: function (ms) {
       withMedia(function (el) {
+        ensureAudible(el);
         var t = Math.max(0, ms / 1000);
         if (Math.abs(el.currentTime - t) > 1.5) el.currentTime = t;
         var p = el.play();
@@ -263,6 +302,7 @@
       withMedia(function (el) {
         el.currentTime = Math.max(0, ms / 1000);
         if (resume) {
+          ensureAudible(el);
           var p = el.play();
           if (p && p.catch) p.catch(function () {});
         }
