@@ -27,6 +27,8 @@ interface AgentEventListener {
     fun onAgentReady(hooks: Int)
     fun onAgentMissing(reason: String)
     fun onBuffering(stalled: Boolean)
+    fun onPlaybackBlocked(reason: String)
+    fun onCinemaStatus(enabled: Boolean, available: Boolean)
     fun onAgentLog(level: String, message: String)
 }
 
@@ -56,7 +58,9 @@ class PlayerWebView @JvmOverloads constructor(
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = true // user gesture avoids autoplay policy issues
+            // Cinesync's native controls explicitly request play after a user tap.
+            // WebView otherwise treats the JS bridge call as autoplay and rejects it.
+            mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
             allowContentAccess = false
             javaScriptCanOpenWindowsAutomatically = false
@@ -150,10 +154,13 @@ class PlayerWebView @JvmOverloads constructor(
 
     override fun send(command: PlayerCommand) {
         val js = when (command) {
+            PlayerCommand.Play -> "window.__cinesync&&window.__cinesync.play();"
+            PlayerCommand.Pause -> "window.__cinesync&&window.__cinesync.pause();"
             is PlayerCommand.PlayAt -> "window.__cinesync&&window.__cinesync.playAt(${command.positionMs});"
             is PlayerCommand.PauseAt -> "window.__cinesync&&window.__cinesync.pauseAt(${command.positionMs});"
             is PlayerCommand.SeekTo -> "window.__cinesync&&window.__cinesync.seekTo(${command.positionMs},${command.resumePlaying});"
             is PlayerCommand.SetRate -> "window.__cinesync&&window.__cinesync.setRate(${command.rate});"
+            is PlayerCommand.SetCinemaMode -> "window.__cinesync&&window.__cinesync.setCinemaMode(${command.enabled});"
             PlayerCommand.GetState -> "window.__cinesync&&window.CinesyncBridge&&window.CinesyncBridge.onAgentEvent(JSON.stringify({type:'state',payload:JSON.parse(window.__cinesync.getState())}));"
         }
         post { webView.evaluateJavascript(js, null) }
@@ -179,6 +186,14 @@ class PlayerWebView @JvmOverloads constructor(
                     "ready", "hook" -> listener?.onAgentReady(p?.get("hooks")?.jsonPrimitive?.intOrNull ?: 0)
                     "missing" -> listener?.onAgentMissing(p?.get("reason")?.jsonPrimitive?.content ?: "unknown")
                     "buffering" -> listener?.onBuffering(p?.get("stalled")?.jsonPrimitive?.content == "true")
+                    "blocked" -> listener?.onPlaybackBlocked(
+                        p?.get("reason")?.jsonPrimitive?.content ?: "Playback was blocked by the page"
+                    )
+                    "cinema" -> {
+                        val enabled = p?.get("enabled")?.jsonPrimitive?.content == "true"
+                        val available = p?.get("available")?.jsonPrimitive?.content == "true"
+                        listener?.onCinemaStatus(enabled, available)
+                    }
                     "state", "tick", "primary", "play", "pause", "seek", "rate" -> {
                         if (p != null) {
                             val state = PlayerState(

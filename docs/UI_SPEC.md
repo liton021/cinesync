@@ -69,11 +69,11 @@ Compose implementation.
 - **Right**: copy button (copies the code to the clipboard) and then the
   browser icon.
 
-### Video area
+### Video area & Cinema mode
 - Exactly 16:9, black background.
 - Hosts the room's `WebView`.
-- **All touch events are consumed** so accidental taps cannot change playback,
-  trigger the page's own controls, or scroll the page.
+- **Cinema mode**: automatically hides all surrounding webpage UI (YouTube headers, logos, titles, next-video popups) when a video is active, leaving only the video player visible.
+- **All touch events are consumed** so accidental taps cannot trigger site controls.
 
 ### Controller
 - **Back 10 seconds**

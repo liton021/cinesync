@@ -46,7 +46,7 @@ See [docs/LEGAL.md](docs/LEGAL.md) for the honest version of this.
 
 ## Current status
 
-`v0.2.2` ships the full screen flow above with app back navigation and browser Back/Forward/Reload controls. **Cross-device sync is not yet
+`v0.2.3` ships cinema mode (hiding surrounding webpage UI when a video element is active), fixes the play/pause command bug that caused instant auto-stopping, and refines Back navigation and browser controls. **Cross-device sync is not yet
 wired up**: rooms are created and joined, the player is hooked and controlled
 locally, but messages are not yet carried between two phones. That needs a relay
 both phones can reach, which is the next milestone (see

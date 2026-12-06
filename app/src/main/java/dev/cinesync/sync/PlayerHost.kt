@@ -17,10 +17,18 @@ data class PlayerState(
  * Commands issued downward into the WebView.
  */
 sealed interface PlayerCommand {
+    /** Play without changing the current position. */
+    data object Play : PlayerCommand
+
+    /** Pause without seeking to a possibly stale reported position. */
+    data object Pause : PlayerCommand
+
+    /** Start playback at an authoritative synchronized position. */
     data class PlayAt(val positionMs: Long) : PlayerCommand
     data class PauseAt(val positionMs: Long) : PlayerCommand
     data class SeekTo(val positionMs: Long, val resumePlaying: Boolean) : PlayerCommand
     data class SetRate(val rate: Float) : PlayerCommand
+    data class SetCinemaMode(val enabled: Boolean) : PlayerCommand
     data object GetState : PlayerCommand
 }
 

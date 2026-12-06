@@ -21,12 +21,11 @@
 - [x] Room: chat panel
 - [x] Browser screen sharing the room's WebView
 
-## v0.2.2 — Navigation polish (current)
+## v0.2.3 — Cinema mode & playback bugfix (current)
 
-- [x] Android Back: Browser -> Room -> Home; Settings -> Home
-- [x] Browser webpage Back, Forward and Reload controls
-- [x] Keep the address bar in sync when navigating web pages
-- [x] Return to the room without reloading the shared WebView
+- [x] Cinema mode JS agent injection: hides all webpage chrome (headers, logos, titles, recommendations) and isolates the `<video>` element to fill the 16:9 view cleanly.
+- [x] Fixed play/pause command bug: replaced stale seek-on-play with direct `play()` and `pause()` bridge calls, preventing immediate auto-stopping.
+- [x] Added user guidance when a site's player blocks scripted playback.
 
 **Known gap:** the transport is still a local loopback, so two phones do not
 exchange messages yet. Everything on each phone works; the wire does not.

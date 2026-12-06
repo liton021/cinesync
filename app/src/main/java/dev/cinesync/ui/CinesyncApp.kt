@@ -84,6 +84,12 @@ fun CinesyncApp() {
             override fun onAgentReady(hooks: Int) = Unit
             override fun onAgentMissing(reason: String) = engine.setManualMode(true)
             override fun onBuffering(stalled: Boolean) = Unit
+            override fun onPlaybackBlocked(reason: String) = engine.showMessage(
+                "This site's player blocked playback. Tap the player's play button once, then use Cinesync controls."
+            )
+            override fun onCinemaStatus(enabled: Boolean, available: Boolean) {
+                // Cinema mode active on WebView side.
+            }
             override fun onAgentLog(level: String, message: String) = Unit
         })
         onDispose {
@@ -161,6 +167,7 @@ fun CinesyncApp() {
                     webView = webView,
                     playerState = uiState.localPlayer,
                     hasContent = contentUrl != null,
+                    statusMessage = uiState.toast,
                     chatMessages = chatMessages,
                     onBack = leaveRoom,
                     onOpenBrowser = { screen = Screen.BROWSER },
@@ -192,10 +199,14 @@ fun CinesyncApp() {
         Screen.BROWSER -> BrowserScreen(
             webView = webView,
             initialUrl = contentUrl.orEmpty(),
-            onBackToRoom = returnToRoomFromBrowser,
+            onBackToRoom = {
+                webView.send(PlayerCommand.SetCinemaMode(true))
+                returnToRoomFromBrowser()
+            },
             onOpenInPlayer = { url ->
                 contentUrl = url
                 if (url != webView.currentUrl()) engine.loadUrl(url)
+                webView.send(PlayerCommand.SetCinemaMode(true))
                 screen = Screen.ROOM
             },
         )

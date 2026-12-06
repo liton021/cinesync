@@ -65,6 +65,7 @@ class SyncEngine(
     private var heartbeatJob: Job? = null
     private var eventJob: Job? = null
     private var driftJob: Job? = null
+    private var messageJob: Job? = null
 
     fun setPlayerState(playerState: PlayerState) {
         _state.value = _state.value.copy(localPlayer = playerState)
@@ -121,7 +122,7 @@ class SyncEngine(
         lastPlaying = true
         lastRoomPositionMs = positionMs
         lastRoomTimestamp = clock.localToRoom(now())
-        player.send(PlayerCommand.PlayAt(positionMs))
+        player.send(PlayerCommand.Play)
         scope.launch { send(MessageType.PLAY, Payload(pos = positionMs, rate = _state.value.localPlayer.rate)) }
     }
 
@@ -131,7 +132,7 @@ class SyncEngine(
         lastPlaying = false
         lastRoomPositionMs = positionMs
         lastRoomTimestamp = clock.localToRoom(now())
-        player.send(PlayerCommand.PauseAt(positionMs))
+        player.send(PlayerCommand.Pause)
         scope.launch { send(MessageType.PAUSE, Payload(pos = positionMs)) }
     }
 
@@ -161,11 +162,23 @@ class SyncEngine(
         _state.value = _state.value.copy(manualMode = enabled)
     }
 
+    fun showMessage(message: String) {
+        messageJob?.cancel()
+        _state.value = _state.value.copy(toast = message.take(240))
+        messageJob = scope.launch {
+            delay(5_000)
+            if (_state.value.toast == message.take(240)) {
+                _state.value = _state.value.copy(toast = null)
+            }
+        }
+    }
+
     fun leave() {
         scope.launch { send(MessageType.BYE) }
         heartbeatJob?.cancel()
         eventJob?.cancel()
         driftJob?.cancel()
+        messageJob?.cancel()
         transport.close()
         clock.reset()
         drift.reset()

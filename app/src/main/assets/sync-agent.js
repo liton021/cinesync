@@ -17,6 +17,11 @@
   var primary = null;       // the element we consider "the player"
   var lastStalled = false;
   var userRate = 1.0;
+  var cinemaModeEnabled = false;
+  var lastCinemaReport = null;
+  var cinemaAvailable = false;
+  var cinemaWatchdog = null;
+  var cinemaStyleId = 'cinesync-video-focus-style-v1';
 
   function post(type, payload) {
     try {
@@ -82,6 +87,63 @@
     report('hook', true);
   }
 
+  function clearCinemaModeStyle() {
+    try {
+      var style = document.getElementById(cinemaStyleId);
+      if (style && style.parentNode) style.parentNode.removeChild(style);
+      var marked = document.querySelectorAll('video[data-cinesync-active="true"]');
+      for (var i = 0; i < marked.length; i++) marked[i].removeAttribute('data-cinesync-active');
+    } catch (e) { log('cinema restore failed: ' + e); }
+  }
+
+  function applyCinemaMode() {
+    try {
+      if (!cinemaModeEnabled) {
+        clearCinemaModeStyle();
+        reportCinemaAvailability(false);
+        return false;
+      }
+
+      var el = primary && primary.isConnected ? primary : pickPrimary();
+      if (!el || el.tagName !== 'VIDEO') {
+        clearCinemaModeStyle();
+        reportCinemaAvailability(false);
+        return false;
+      }
+
+      var marked = document.querySelectorAll('video[data-cinesync-active="true"]');
+      for (var i = 0; i < marked.length; i++) {
+        if (marked[i] !== el) marked[i].removeAttribute('data-cinesync-active');
+      }
+      el.setAttribute('data-cinesync-active', 'true');
+
+      if (!document.getElementById(cinemaStyleId)) {
+        var style = document.createElement('style');
+        style.id = cinemaStyleId;
+        style.textContent =
+          'html,body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}' +
+          'body *{visibility:hidden!important;}' +
+          'video[data-cinesync-active="true"]{display:block!important;visibility:visible!important;position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;object-fit:contain!important;background:#000!important;z-index:2147483647!important;}' +
+          'video[data-cinesync-active="true"]::-webkit-media-controls{display:none!important;}';
+        (document.head || document.documentElement).appendChild(style);
+      }
+      reportCinemaAvailability(true);
+      return true;
+    } catch (e) {
+      log('cinema mode failed: ' + e);
+      reportCinemaAvailability(false);
+      return false;
+    }
+  }
+
+  function reportCinemaAvailability(available) {
+    var state = (cinemaModeEnabled ? 'on:' : 'off:') + (available ? 'yes' : 'no');
+    if (state === lastCinemaReport) return;
+    lastCinemaReport = state;
+    cinemaAvailable = available;
+    post('cinema', { enabled: cinemaModeEnabled, available: available });
+  }
+
   function scan() {
     try {
       var all = document.querySelectorAll('video,audio');
@@ -91,6 +153,7 @@
         primary = p;
         report('primary', true);
       }
+      applyCinemaMode();
     } catch (e) { log('scan failed: ' + e); }
   }
 
@@ -132,12 +195,43 @@
   var api = {
     getState: function () { return JSON.stringify(snapshot() || {}); },
 
+    setCinemaMode: function (enabled) {
+      cinemaModeEnabled = !!enabled;
+      if (cinemaWatchdog) clearTimeout(cinemaWatchdog);
+      if (cinemaModeEnabled) {
+        cinemaWatchdog = setTimeout(function () {
+          if (cinemaModeEnabled && !cinemaAvailable) {
+            post('cinemaUnavailable', { reason: 'player_not_accessible' });
+          }
+        }, 8000);
+      }
+      return applyCinemaMode();
+    },
+
+    play: function () {
+      withMedia(function (el) {
+        var p = el.play();
+        if (p && p.catch) p.catch(function (e) {
+          post('blocked', { reason: String(e) });
+        });
+      });
+    },
+
+    pause: function () {
+      withMedia(function (el) {
+        el.pause();
+        report('state', true);
+      });
+    },
+
     playAt: function (ms) {
       withMedia(function (el) {
         var t = Math.max(0, ms / 1000);
-        if (Math.abs(el.currentTime - t) > 0.4) el.currentTime = t;
+        if (Math.abs(el.currentTime - t) > 1.5) el.currentTime = t;
         var p = el.play();
-        if (p && p.catch) p.catch(function (e) { post('blocked', { reason: String(e) }); });
+        if (p && p.catch) p.catch(function (e) {
+          post('blocked', { reason: String(e) });
+        });
       });
     },
 

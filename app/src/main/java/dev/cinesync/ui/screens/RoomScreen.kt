@@ -46,6 +46,7 @@ fun RoomScreen(
     webView: PlayerWebView,
     playerState: PlayerState,
     hasContent: Boolean,
+    statusMessage: String?,
     chatMessages: List<ChatMessage>,
     onBack: () -> Unit,
     onOpenBrowser: () -> Unit,
@@ -170,6 +171,23 @@ fun RoomScreen(
                     }
                 },
             )
+
+            statusMessage?.let { message ->
+                Surface(
+                    color = Amber.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = message,
+                        style = CineType.Caption,
+                        color = Amber,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
 
             // ── Chat ───────────────────────────────────────────────────────
             ChatPanel(
