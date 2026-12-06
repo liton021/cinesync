@@ -8,6 +8,9 @@ captures/
 .externalNativeBuild/
 .cxx/
 *.jks
+# …except CineSync's own release key, which must travel with the code so every
+# build is signed with the same identity.
+!keystore/cinesync-release.jks
 *.keystore
 !debug.keystore
 app/google-services.json
