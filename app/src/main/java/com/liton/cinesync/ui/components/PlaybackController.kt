@@ -11,7 +11,6 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +37,12 @@ fun PlaybackController(
     onToggleLandscape: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val progress = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -83,25 +88,20 @@ fun PlaybackController(
                 .padding(bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = formatTime(positionMs),
-                style = CineType.Caption,
-                color = TextSecondary,
-            )
-            Spacer(Modifier.width(10.dp))
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(3.dp)
+                    .fillMaxWidth()
+                    .height(4.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(InkBorder),
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = formatTime(durationMs),
-                style = CineType.Caption,
-                color = TextSecondary,
-            )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .background(Violet),
+                )
+            }
         }
     }
 }
@@ -137,18 +137,5 @@ private fun ControllerButton(
             contentDescription = contentDescription,
             tint = tint,
         )
-    }
-}
-
-internal fun formatTime(ms: Long): String {
-    if (ms <= 0L) return "0:00"
-    val totalSeconds = ms / 1000
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0) {
-        String.format("%d:%02d:%02d", hours, minutes, seconds)
-    } else {
-        String.format("%d:%02d", minutes, seconds)
     }
 }

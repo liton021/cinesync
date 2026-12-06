@@ -1,6 +1,4 @@
 {
   "projectId": "flowmindbd",
-  "databaseUrl": "https://flowmindbd-default-rtdb.asia-southeast1.firebasedatabase.app",
-  "apiKey": "REDACTED",
-  "githubToken": ""
+  "databaseUrl": "https://flowmindbd-default-rtdb.asia-southeast1.firebasedatabase.app"
 }

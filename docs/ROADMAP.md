@@ -33,7 +33,7 @@
 - [x] Both mode: the two layers stacked.
 - [x] Privacy note in Settings states what the DNS provider can see.
 
-## v0.2.9 — The wire (current)
+## v0.2.9 — The wire
 
 - [x] `FirebaseRoomTransport`: messages published with POST, received over the Realtime Database event stream (SSE), presence under `/rooms/<code>/presence`.
 - [x] `FirebaseConfig` reads `assets/firebase-config.json`; without it the app falls back to `LocalRoomTransport` and says so once per launch.
@@ -41,16 +41,27 @@
 - [ ] Two-phone verification: drift, reconnect, chat, presence.
 
 **Known gap:** the transport is real, but it has not been exercised on two
-physical devices yet, and the database rules are intentionally permissive.
+physical devices yet. The configured database currently allows unauthenticated
+room reads and writes for testing only.
 
-## v0.3.3 — Relay auth fix and playback diagnostics (current)
+## v0.3.3 — Relay auth fix
 
 - [x] Remove API-key `auth` query from RTDB app requests. Firebase SSE rejected it with 401 even though room rules permit access.
 - [x] Poll the active WebView player state while a room is open.
-- [x] Add optional playback/partner diagnostics in Settings → Playback.
-- [ ] Verify play/pause delivery and playback behavior on two physical phones.
+- [x] Verify no-auth live SSE delivery against the configured database.
 
-## v0.4.0 — Comfortable
+## v0.4.0 — Iframe player controls and public updates (current)
+
+- [x] Install the media agent at document start in supported HTTP(S) frames.
+- [x] Send play/pause/seek commands to the frame with the best detected media element.
+- [x] Update the in-room progress bar from the selected frame's current position and duration, without numeric timestamps.
+- [x] Remove temporary diagnostics UI.
+- [x] Check and download public GitHub releases without an API token.
+- [x] Keep release signing credentials in Actions secrets instead of source control.
+- [ ] Verify iframe player controls and timeline on two physical phones.
+- [ ] Configure Firebase Authentication and restrictive RTDB rules before offering public room service.
+
+## v0.5.0 — Comfortable
 
 - [ ] Voice chat (WebRTC audio)
 - [ ] Manual countdown-sync UI for sites that block injection

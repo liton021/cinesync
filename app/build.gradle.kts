@@ -5,6 +5,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val releaseStoreFile = providers.environmentVariable("CINESYNC_KEYSTORE_PATH").orNull
+val releaseStorePassword = providers.environmentVariable("CINESYNC_STORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("CINESYNC_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("CINESYNC_KEY_PASSWORD").orNull
+val hasReleaseSigning = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+    .all { !it.isNullOrBlank() }
+
 android {
     namespace = "com.liton.cinesync"
     compileSdk = 34
@@ -13,8 +20,8 @@ android {
         applicationId = "com.liton.cinesync"
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.3.3"
+        versionCode = 16
+        versionName = "0.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -34,18 +41,15 @@ android {
         }
     }
 
-    // One committed signing key for every release, so a new APK installs over
-    // the previous one. CI used to generate a fresh debug key per run, which is
-    // why Android kept answering INSTALL_FAILED_UPDATE_INCOMPATIBLE.
-    // The repo is private and personal, so the key lives with the code.
+    // Release signing material is provided by GitHub Actions secrets. Local
+    // debug builds remain independently signed and never contain the release key.
     signingConfigs {
         create("release") {
-            val keystoreFile = rootProject.file("keystore/cinesync-release.jks")
-            if (keystoreFile.exists()) {
-                storeFile = keystoreFile
-                storePassword = "REDACTED"
-                keyAlias = "cinesync"
-                keyPassword = "REDACTED"
+            if (hasReleaseSigning) {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
@@ -63,7 +67,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (rootProject.file("keystore/cinesync-release.jks").exists()) {
+            signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")

@@ -41,6 +41,25 @@ jobs:
           fi
           ls "$SDK" | head -20
 
+      - name: Prepare release signing key
+        env:
+          CINESYNC_KEYSTORE_BASE64: ${{ secrets.CINESYNC_KEYSTORE_BASE64 }}
+          CINESYNC_STORE_PASSWORD: ${{ secrets.CINESYNC_STORE_PASSWORD }}
+          CINESYNC_KEY_ALIAS: ${{ secrets.CINESYNC_KEY_ALIAS }}
+          CINESYNC_KEY_PASSWORD: ${{ secrets.CINESYNC_KEY_PASSWORD }}
+        run: |
+          if [ -z "$CINESYNC_KEYSTORE_BASE64" ] || [ -z "$CINESYNC_STORE_PASSWORD" ] || [ -z "$CINESYNC_KEY_ALIAS" ] || [ -z "$CINESYNC_KEY_PASSWORD" ]; then
+            echo "Release signing secrets are required" >&2
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/cinesync-release.jks"
+          printf '%s' "$CINESYNC_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "CINESYNC_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "CINESYNC_STORE_PASSWORD=$CINESYNC_STORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "CINESYNC_KEY_ALIAS=$CINESYNC_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "CINESYNC_KEY_PASSWORD=$CINESYNC_KEY_PASSWORD" >> "$GITHUB_ENV"
+
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
@@ -80,31 +99,28 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: Cinesync ${{ steps.ver.outputs.tag }}
+          name: CineSync ${{ steps.ver.outputs.tag }}
           body: |
-            ## Cinesync ${{ steps.ver.outputs.tag }}
+            ## CineSync ${{ steps.ver.outputs.tag }}
 
-            Synchronized watch-together for two.
+            Synchronized watch-together for two on Android.
 
-            ### Which file do I download?
-            - **Almost all modern phones** -> `cinesync-arm64-v8a.apk`
-            - **Older 32-bit phones** -> `cinesync-armeabi-v7a.apk`
+            ### Download
+            - **Most phones** -> `cinesync-arm64-v8a.apk`
+            - **Older 32-bit ARM phones** -> `cinesync-armeabi-v7a.apk`
             - **Emulators** -> `cinesync-x86_64.apk`
-            - **Not sure** -> `cinesync-universal.apk`
+            - **Universal** -> `cinesync-universal.apk`
 
-            Install the same variant on both phones.
+            Install the same variant on both phones. New releases use the same signing key and install over an existing CineSync release.
 
-            ### What works in this build
-            - In-app browser with the media-hook agent injection
-            - Local player detection, play/pause/seek HUD
-            - Room create/join screens
-            - Room, browser, and system Back navigation
-            - Browser page Back, Forward, and Reload controls
-            - Dual-WebView architecture (independent player and browser sessions)
-            - Cinema mode: hides surrounding page chrome (preventing YouTube background pause)
-            - **Not yet:** cross-device sync (needs a relay backend; see docs/ROADMAP.md)
+            ### What changed
+            - Frame-aware media detection and play/pause/seek for supported iframe players
+            - Player progress indicator follows the detected media position
+            - Firebase Realtime Database relay and chat history
+            - Built-in and DNS ad-blocking modes
+            - In-app public-release update check (Android installer confirmation required)
 
-            Cinema mode cannot control inaccessible cross-origin frames, DRM players, or sites that prevent page scripting. Use the site's own player/fullscreen controls in those cases.
+            Some sites use inaccessible or DRM-controlled players and may still require their own controls.
           files: |
             out/*.apk
             out/SHA256SUMS.txt

@@ -16,12 +16,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * In-app updates from the project's GitHub releases.
- *
- * The repository is private, so a read-only GitHub token is required. It lives in
- * `assets/firebase-config.json` under `githubToken` and is used only for release
- * lookups and asset downloads. Without a token the UI says so instead of failing
- * silently.
+ * In-app updates from the project's GitHub releases. Public repositories need
+ * no token; an optional fine-grained token is used only while the repository is
+ * private.
  */
 object UpdateChecker {
 
@@ -57,19 +54,19 @@ object UpdateChecker {
     /** Null result means "already up to date". */
     suspend fun check(context: Context): Result<Update?> = withContext(Dispatchers.IO) {
         val token = FirebaseConfig.load(context)?.githubToken
-        if (token.isNullOrBlank()) {
-            return@withContext Result.failure(
-                IllegalStateException("No GitHub token configured, so updates can't be checked automatically.")
-            )
-        }
         val response = try {
             request(API, token)
         } catch (e: Exception) {
             return@withContext Result.failure(IllegalStateException("Could not reach GitHub: ${e.message}"))
         }
         if (response.code != 200) {
+            val detail = if (token.isNullOrBlank() && response.code in setOf(401, 404)) {
+                "The repository must be public, or a read-only token must be configured."
+            } else {
+                "Check that the token can read the repository."
+            }
             return@withContext Result.failure(
-                IllegalStateException("GitHub answered ${response.code}. Check that the token can read the repository.")
+                IllegalStateException("GitHub answered ${response.code}. $detail")
             )
         }
         val release = try {
@@ -104,7 +101,6 @@ object UpdateChecker {
         onProgress: (Float) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
         val token = FirebaseConfig.load(context)?.githubToken
-            ?: return@withContext Result.failure(IllegalStateException("No GitHub token configured"))
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val target = File(dir, "cinesync-${update.version}.apk")
@@ -187,11 +183,11 @@ object UpdateChecker {
 
     private data class Response(val code: Int, val body: String)
 
-    private fun request(url: String, token: String): Response {
+    private fun request(url: String, token: String?): Response {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             setRequestProperty("accept", "application/vnd.github+json")
-            setRequestProperty("authorization", "Bearer $token")
+            if (!token.isNullOrBlank()) setRequestProperty("authorization", "Bearer $token")
             setRequestProperty("user-agent", USER_AGENT)
             connectTimeout = 10_000
             readTimeout = 15_000
@@ -209,11 +205,11 @@ object UpdateChecker {
      * GitHub answers an asset request with a redirect to a short-lived signed
      * URL; that URL must be fetched without the Authorization header.
      */
-    private fun redirectTarget(url: String, token: String): String? {
+    private fun redirectTarget(url: String, token: String?): String? {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             setRequestProperty("accept", "application/octet-stream")
-            setRequestProperty("authorization", "Bearer $token")
+            if (!token.isNullOrBlank()) setRequestProperty("authorization", "Bearer $token")
             setRequestProperty("user-agent", USER_AGENT)
             instanceFollowRedirects = false
             connectTimeout = 15_000

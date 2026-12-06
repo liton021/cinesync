@@ -11,7 +11,10 @@
   var KEY = '__cinesync_agent_v1__';
   if (window[KEY]) return;
 
-  var BRIDGE = window.CinesyncBridge || null;
+  var BRIDGE = window.CinesyncFrameBridge || window.CinesyncBridge || null;
+  var frameId = Date.now().toString(36) + '_' + Math.random().toString(36).slice(2);
+  var isMainFrame = false;
+  try { isMainFrame = window === window.top; } catch (e) {}
   var lastReport = 0;
   var hooked = [];          // { el, meta }
   var primary = null;       // the element we consider "the player"
@@ -26,14 +29,22 @@
 
   function post(type, payload) {
     try {
-      if (!BRIDGE || typeof BRIDGE.onAgentEvent !== 'function') return;
-      BRIDGE.onAgentEvent(JSON.stringify({ type: type, payload: payload || {} }));
+      if (!BRIDGE) return;
+      var event = JSON.stringify({
+        frameId: frameId,
+        mainFrame: isMainFrame,
+        type: type,
+        payload: payload || {}
+      });
+      if (typeof BRIDGE.postMessage === 'function') BRIDGE.postMessage(event);
+      else if (typeof BRIDGE.onAgentEvent === 'function') BRIDGE.onAgentEvent(event);
     } catch (e) { /* never propagate */ }
   }
 
   function log(msg) {
     try {
       if (BRIDGE && typeof BRIDGE.log === 'function') BRIDGE.log('debug', String(msg));
+      else post('log', { level: 'debug', message: String(msg) });
     } catch (e) {}
   }
 
@@ -215,7 +226,8 @@
       paused: !!el.paused,
       rate: el.playbackRate || 1.0,
       stalled: el.readyState !== undefined && el.readyState < 3,
-      hooks: hooked.length
+      hooks: hooked.length,
+      score: score(el)
     };
   }
 
@@ -321,6 +333,28 @@
 
     restoreRate: function () { withMedia(function (el) { el.playbackRate = userRate; }); }
   };
+
+  function handleNativeCommand(event) {
+    try {
+      if (!event || typeof event.data !== 'string') return;
+      var message = JSON.parse(event.data);
+      switch (message.command) {
+        case 'play': api.play(); break;
+        case 'pause': api.pause(); break;
+        case 'playAt': api.playAt(message.positionMs); break;
+        case 'pauseAt': api.pauseAt(message.positionMs); break;
+        case 'seekTo': api.seekTo(message.positionMs, !!message.resumePlaying); break;
+        case 'setRate': api.setRate(message.rate); break;
+        case 'setCinemaMode': api.setCinemaMode(!!message.enabled); break;
+        case 'setForceAudible': api.setForceAudible(!!message.enabled); break;
+        case 'getState': report('state', true); break;
+      }
+    } catch (e) { log('native command failed: ' + e); }
+  }
+
+  if (BRIDGE && typeof BRIDGE.addEventListener === 'function') {
+    BRIDGE.addEventListener('message', handleNativeCommand);
+  }
 
   try {
     Object.defineProperty(window, KEY, { value: true, enumerable: false });

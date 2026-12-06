@@ -48,28 +48,15 @@ libraries for other architectures. The universal APK always includes all ABIs.
 
 ## Relay (Firebase Realtime Database)
 
-Cross-device play needs a relay both phones can reach. Cinesync uses a Firebase
-Realtime Database over its REST + event-stream API, so there is no Firebase SDK
-and no `google-services.json` to wire in.
+CineSync uses the Realtime Database REST and event-stream APIs. The app config
+only needs the project ID and database URL; the Firebase Web API key is not used
+for room reads or writes.
 
-1. Create a project in the [Firebase console](https://console.firebase.google.com/).
-2. **Build → Realtime Database → Create database.** Pick a region and start in
-   locked mode; you will set rules in step 5.
-3. Copy the database URL (`https://<project>-default-rtdb.<region>.firebasedatabase.app`
-   or the legacy `...firebaseio.com` form).
-4. **Project settings → General → Your apps → Web app** (create one if needed) and
-   copy the `apiKey`.
-5. Write `app/src/main/assets/firebase-config.json` (template:
-   `firebase-config.example.json`):
-
-   ```json
-   {
-     "databaseUrl": "https://your-project-default-rtdb.firebaseio.com",
-     "apiKey": "AIzaSy..."
-   }
-   ```
-
-6. Set rules that let a room code work while keeping the database closed:
+1. Create a Firebase project and a Realtime Database in the Firebase console.
+2. Copy the database URL shown for the created instance.
+3. Set `app/src/main/assets/firebase-config.json` using
+   `firebase-config.example.json` as a template.
+4. For controlled testing, rules can allow access to room nodes:
 
    ```json
    {
@@ -84,52 +71,41 @@ and no `google-services.json` to wire in.
    }
    ```
 
-   This is deliberately permissive: **the 6-character room code is the only thing
-   keeping a room private**, and anyone who knows it can read and write that room.
-   Tighten this (Firebase Auth, per-room tokens, rate limits) before using the app
-   for anything sensitive.
+   These rules are **not appropriate for an unrestricted public service**. Any
+   person who can guess or learn a room code can read and write that room, and
+   unauthenticated clients can create arbitrary room data. Enable Firebase
+   Authentication and restrict rules before using this for public rooms.
 
-7. Rebuild and install the same ABI variant on both phones. The file is an asset,
-   so it must be present at build time; the app reads it at launch.
-8. Verify: create a room on one phone, join the code on the other, send a chat
-   message, then press play on either phone.
+5. Rebuild and install the same ABI variant on both phones. The config asset must
+   be present at build time.
 
-Without the file the app still builds and runs, but rooms stay device-local and the
-UI says so once per launch.
+The app stores chat and playback protocol messages under each room. There is no
+automatic cleanup yet. The UI loads recent chat from the last 50 database entries.
 
 ## Signing and updates
 
-Releases are signed with a single committed key, `keystore/cinesync-release.jks`
-(alias `cinesync`, password `REDACTED`). That is what makes an in-place update
-possible: Android only accepts a new APK over an older one when both are signed
-with the same key.
+Releases are signed with a stable key held only in GitHub Actions secrets. The
+release workflow requires `CINESYNC_KEYSTORE_BASE64`, `CINESYNC_STORE_PASSWORD`,
+`CINESYNC_KEY_ALIAS` and `CINESYNC_KEY_PASSWORD`. The key file and passwords must
+never be committed. Keep a separate offline backup of the keystore; losing it
+prevents in-place updates for all installed release builds.
 
-Keep the keystore in the repo and keep a backup. If the key is ever lost, every
-future build becomes a different app and needs a manual uninstall first. The repo
-is private and personal, which is why the key and its password live alongside the
-code; do not copy this pattern to a public repository — put the keystore in
-repository secrets and inject it in CI instead.
-
-Notes:
-
-- The `debug` build type keeps `applicationIdSuffix = ".debug"`, so a debug APK is
-  a separate app from the release build and never collides with it.
-- Builds up to `v0.2.9` were signed with a throwaway debug key generated per CI
-  run. Installing `v0.3.0` over one of those needs one uninstall; after that,
-  updates install over each other.
-- Application id is `com.liton.cinesync` and must stay identical for every
-  release, otherwise Android treats the build as a different app.
+- The `debug` build type keeps `applicationIdSuffix = ".debug"`, so debug APKs
+  remain separate from release installs.
+- Builds up to `v0.2.9` used throwaway CI debug keys. Moving to `v0.3.0` required
+  a one-time uninstall. v0.3.0 onward uses the stable secret-backed key.
+- Application id is `com.liton.cinesync` and must remain identical for updates.
 
 ## Install an APK
 
-1. Download the matching APK from the private GitHub Release page.
+1. Download the matching APK from the [latest CineSync release](https://github.com/liton021/cinesync/releases/latest).
 2. Transfer it to the Android phone.
 3. Open it; if Android asks, allow installs from that file manager/browser.
 4. Install. On a later release, download the same ABI variant to update, or use
    **Settings → Updates** inside the app.
 
-## Private repo behavior
+## Public repository readiness
 
-The repo is private. GitHub Release assets require GitHub authentication for
-this account. The links I provide in chat are direct asset links, but you need to
-be signed in to GitHub as a collaborator to download them.
+In-app update checks and release downloads work without a token after the
+repository is public. Releases use signing secrets configured in GitHub Actions.
+Do not add the signing key/passwords back to the source tree.

@@ -7,12 +7,12 @@ build/
 captures/
 .externalNativeBuild/
 .cxx/
+# Local Android signing material must never be committed.
+keystore/
 *.jks
-# …except CineSync's own release key, which must travel with the code so every
-# build is signed with the same identity.
-!keystore/cinesync-release.jks
 *.keystore
 !debug.keystore
 app/google-services.json
 
-# Google Services file is not used: Firebase is talked to over REST.
+# This database URL is public client configuration. Protect the database with
+# Firebase Authentication and restrictive RTDB rules before public launch.

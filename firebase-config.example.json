@@ -1,4 +1,4 @@
 {
-  "databaseUrl": "https://your-project-default-rtdb.firebaseio.com",
-  "apiKey": "AIzaSy-your-web-api-key"
+  "projectId": "your-project-id",
+  "databaseUrl": "https://your-project-default-rtdb.region.firebasedatabase.app"
 }

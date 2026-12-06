@@ -1,7 +1,6 @@
 package com.liton.cinesync.data
 
 import android.content.Context
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -31,7 +30,6 @@ class SettingsRepository(context: Context) {
         val DISPLAY_NAME = stringPreferencesKey("display_name")
         val ROOM_HISTORY = stringPreferencesKey("room_history")
         val AD_BLOCK = stringPreferencesKey("ad_block_mode")
-        val SYNC_DEBUG = booleanPreferencesKey("sync_debug")
 
         const val MAX_HISTORY = 3
 
@@ -51,18 +49,10 @@ class SettingsRepository(context: Context) {
     val adBlockMode: Flow<AdBlockMode> =
         store.data.map { prefs -> AdBlockMode.fromId(prefs[AD_BLOCK]) }
 
-    /** Shows playback/relay numbers in the room for troubleshooting. */
-    val syncDebug: Flow<Boolean> =
-        store.data.map { prefs -> prefs[SYNC_DEBUG] ?: false }
-
     suspend fun setDisplayName(name: String) {
         store.edit {
             it[DISPLAY_NAME] = name.trim().take(40)
         }
-    }
-
-    suspend fun setSyncDebug(enabled: Boolean) {
-        store.edit { prefs -> prefs[SYNC_DEBUG] = enabled }
     }
 
     suspend fun setAdBlockMode(mode: AdBlockMode) {

@@ -2,7 +2,7 @@
 
 Synchronized watch-together for two people, on Android.
 
-Two phones, one movie, same moment. Cinesync loads a video page in an in-app
+Two phones, one movie, same moment. CineSync loads a video page in an in-app
 browser, hooks whatever `<video>` element that page creates, and keeps the two
 players within a few hundred milliseconds of each other. You can also chat while
 you watch.
@@ -39,8 +39,9 @@ you open here is what plays in the room.
 - It is **not** a streaming service and hosts **no** content.
 - It does **not** circumvent DRM, paywalls, or site protections.
 - It does **not** rip, download, or extract stream URLs.
-- It does **not** guarantee sync on every site. Many sites block script injection
-  into their frames, and for those Cinesync falls back to manual sync.
+- It does **not** guarantee sync on every site. Some sites sandbox their players,
+  use DRM-only playback paths, or prevent page scripting, so those players may
+  remain inaccessible to CineSync controls.
 
 See [docs/LEGAL.md](docs/LEGAL.md) for the honest version of this.
 
@@ -73,36 +74,26 @@ event stream, no SDK). The connection details live in
 `firebase-config.example.json` and the full setup is in
 [docs/SETUP.md](docs/SETUP.md#relay-firebase-realtime-database).
 
-If that file is absent the app still builds and runs, but rooms stay
-device-local and the UI says so once per launch. The room code is the only thing
-keeping a room private — tighten the database rules before sharing anything
-sensitive.
+If that file is absent the app still builds and runs, but cross-device rooms are unavailable. The configured RTDB currently permits unauthenticated room reads and writes for testing; do not use this backend as a public service until authentication and restrictive rules are enabled.
 
 ## Current status
 
-`v0.3.3` removes the invalid API-key `auth` parameter from Realtime Database
-requests. Firebase accepts the public room rules without it, and its SSE endpoint
-rejects an API key as an auth token, which caused the 401 and prevented incoming
-play/pause commands from reaching the other phone. This build also polls the
-active player state while in a room and offers optional diagnostics under
-Settings → Playback.
+`v0.4.0` fixes player detection for video elements inside HTTP(S) iframes by
+installing the media agent at document start in each WebView frame and routing
+commands through the selected frame. The seek progress bar now follows the
+detected player's real position, without timestamp or diagnostic text. Ad
+blocking, relay sync, and stable in-place APK updates remain included.
 
-The 401 fix should restore cross-device command delivery. Play/pause still needs
-your two-phone retest because playback policies differ by video site.
+The frame-aware bridge depends on the installed Android System WebView supporting
+AndroidX `DOCUMENT_START_SCRIPT` and `WEB_MESSAGE_LISTENER`. Older providers keep
+the main-frame fallback and may not control cross-origin iframe players.
 
 ## Updates
 
-Settings has an **Updates** card: it asks GitHub for the latest release, compares
-versions, downloads the matching APK for the phone's ABI and hands it to the
-system installer. Because the repository is private, this needs a read-only
-GitHub token in `assets/firebase-config.json` (`githubToken`); without it the card
-says so and you can still download releases manually.
-
-Every release is signed with the same committed key
-(`keystore/cinesync-release.jks`), so a new APK installs straight over the old one.
-Earlier builds were signed with a throwaway CI debug key, which is why updates
-kept failing with a package/signature conflict — that one-time uninstall is the
-last one you need.
+Settings has an **Updates** card that checks the latest public GitHub release,
+selects the APK for the phone's ABI, downloads it and opens the Android installer.
+The check and download work without a token after this repository is public.
+Android still asks the user to confirm installation.
 
 ## Requirements
 
@@ -124,7 +115,7 @@ cd cinesync
 
 ```
 app/src/main/
-  kotlin/dev/cinesync/
+  kotlin/com/liton/cinesync/
     ui/            Compose screens and components
       screens/     NameSetup, Home, Settings, Room, Browser
       components/  PlaybackController, ChatPanel
@@ -153,4 +144,4 @@ docs/              product + engineering documents
 
 ## License
 
-Private. All rights reserved.
+All rights reserved. Public source availability does not grant permission to reuse or redistribute the app.

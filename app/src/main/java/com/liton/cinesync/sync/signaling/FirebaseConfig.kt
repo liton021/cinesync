@@ -15,9 +15,7 @@ import java.net.URLEncoder
  * Expected shape (see firebase-config.example.json):
  * ```json
  * { "projectId": "flowmindbd",
- *   "databaseUrl": "",
- *   "apiKey": "AIza...",
- *   "githubToken": "" }
+ *   "databaseUrl": "https://your-project-default-rtdb.region.firebasedatabase.app" }
  * ```
  *
  * `databaseUrl` may be left blank: [databaseUrl] then probes the usual Realtime
@@ -53,15 +51,17 @@ internal object FirebaseConfig {
                     val text = context.assets.open(FILE).bufferedReader().use { reader -> reader.readText() }
                     val root = Json.parseToJsonElement(text).jsonObject
                     val apiKey = root["apiKey"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() }
-                    if (apiKey == null) {
-                        null
-                    } else {
+                    val databaseUrl = root["databaseUrl"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() }
+                    val projectId = root["projectId"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() }
+                    if (databaseUrl != null || projectId != null) {
                         Config(
-                            projectId = root["projectId"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() },
-                            databaseUrl = root["databaseUrl"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() },
+                            projectId = projectId,
+                            databaseUrl = databaseUrl,
                             apiKey = apiKey,
                             githubToken = root["githubToken"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() },
                         )
+                    } else {
+                        null
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "no usable firebase-config.json: ${e.message}")

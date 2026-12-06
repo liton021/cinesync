@@ -76,8 +76,6 @@ fun CinesyncApp() {
     val adBlockMode by remember { settings.adBlockMode }
         .collectAsStateWithLifecycle(initialValue = AdBlockMode.OFF)
 
-    val syncDebug by remember { settings.syncDebug }
-        .collectAsStateWithLifecycle(initialValue = false)
 
     // Built-in filtering is per WebView; DNS-backed modes re-point every WebView
     // in the process at the loopback DoH proxy (see AdBlockController).
@@ -99,10 +97,10 @@ fun CinesyncApp() {
 
     // The in-page agent reports on media events only; when a site's own player is
     // used nothing arrives. Polling keeps the play/pause button's state fresh.
-    LaunchedEffect(engine) {
-        while (true) {
-            delay(1_500)
-            if (screen == Screen.ROOM && contentUrl != null) {
+    LaunchedEffect(engine, screen, contentUrl) {
+        if (screen == Screen.ROOM && contentUrl != null) {
+            while (true) {
+                delay(1_500)
                 playerWebView.send(PlayerCommand.GetState)
             }
         }
@@ -237,7 +235,6 @@ fun CinesyncApp() {
         Screen.SETTINGS -> SettingsScreen(
             displayName = profile.name,
             adBlockMode = adBlockMode,
-            syncDebug = syncDebug,
             onBack = { screen = Screen.HOME },
             onRename = { newName ->
                 scope.launch {
@@ -247,11 +244,6 @@ fun CinesyncApp() {
             onAdBlockModeChange = { mode ->
                 scope.launch {
                     settings.setAdBlockMode(mode)
-                }
-            },
-            onSyncDebugChange = { enabled ->
-                scope.launch {
-                    settings.setSyncDebug(enabled)
                 }
             },
         )
@@ -271,7 +263,6 @@ fun CinesyncApp() {
                     partnerPresent = uiState.partnerPresent,
                     partnerName = uiState.partnerName,
                     relayReady = relayConfigured,
-                    debugEnabled = syncDebug,
                     onBack = leaveRoom,
                     onOpenBrowser = { screen = Screen.BROWSER },
                     onTogglePlay = {

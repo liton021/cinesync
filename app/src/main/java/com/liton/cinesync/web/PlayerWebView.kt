@@ -13,13 +13,19 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.liton.cinesync.sync.PlayerCommand
 import com.liton.cinesync.sync.PlayerHost
 import com.liton.cinesync.sync.PlayerState
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.ByteArrayInputStream
 
@@ -37,16 +43,29 @@ interface AgentEventListener {
 
 /**
  * A WebView container whose JS bridge is intentionally small and defensive.
- * Do not add general-purpose eval or file access methods to the bridge.
+ * Media state is collected from every HTTP(S) frame because many streaming
+ * sites keep their actual HTML video element in a cross-origin iframe.
  */
 class PlayerWebView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : FrameLayout(context, attrs), PlayerHost {
 
+    private data class FrameState(
+        val state: PlayerState,
+        val score: Double,
+        val isMainFrame: Boolean,
+        val reportedAtMs: Long,
+    )
+
     private val webView = WebView(context)
     private var listener: AgentEventListener? = null
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val frameReplies = LinkedHashMap<String, JavaScriptReplyProxy>()
+    private val frameStates = LinkedHashMap<String, FrameState>()
+    private var selectedFrameId: String? = null
+    private var frameMessagingEnabled = false
+    private var documentStartScript: ScriptHandler? = null
     private var lastKnownUrl: String? = null
     private var cinemaModeEnabled: Boolean = false
     private var forceSiteVolume: Boolean = false
@@ -59,11 +78,7 @@ class PlayerWebView @JvmOverloads constructor(
 
     fun setAgentListener(value: AgentEventListener?) { listener = value }
 
-    /**
-     * Turns the bundled host blocklist on or off for this WebView's subresource
-     * loads. DNS-based filtering is process-wide and handled by
-     * [AdBlockController], not here.
-     */
+    /** Enables the bundled host blocklist for this WebView's subresource loads. */
     fun setBuiltInBlocking(enabled: Boolean) { builtInBlocking = enabled }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -71,8 +86,6 @@ class PlayerWebView @JvmOverloads constructor(
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            // Cinesync's native controls explicitly request play after a user tap.
-            // WebView otherwise treats the JS bridge call as autoplay and rejects it.
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
             allowContentAccess = false
@@ -84,28 +97,37 @@ class PlayerWebView @JvmOverloads constructor(
             loadWithOverviewMode = true
         }
         webView.setBackgroundColor(android.graphics.Color.BLACK)
-        webView.addJavascriptInterface(Bridge(), "CinesyncBridge")
+        installFrameAgent()
+        if (!frameMessagingEnabled) {
+            webView.addJavascriptInterface(Bridge(), "CinesyncBridge")
+        }
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 if (url != null) lastKnownUrl = url
-                injectAgent()
+                if (frameMessagingEnabled) {
+                    frameReplies.clear()
+                    frameStates.clear()
+                    selectedFrameId = null
+                    listener?.onPlayerState(PlayerState())
+                } else {
+                    injectAgentFallback()
+                }
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
-                injectAgent()
+                if (!frameMessagingEnabled) injectAgentFallback()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                injectAgent()
+                if (!frameMessagingEnabled) injectAgentFallback()
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
-                // Stay within HTTP(S). Don't turn this into an arbitrary URI launcher.
                 return uri.scheme != "http" && uri.scheme != "https"
             }
 
@@ -113,13 +135,18 @@ class PlayerWebView @JvmOverloads constructor(
                 if (!builtInBlocking) return null
                 val url = request?.url ?: return null
                 if (url.scheme != "http" && url.scheme != "https") return null
-                // Never blank the document itself: the user asked for that page.
                 if (request.isForMainFrame) return null
                 return if (AdBlockFilter.isBlocked(context, url.host)) emptyResponse() else null
             }
 
-            override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
-                post { removeAllViews(); addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?,
+            ): Boolean {
+                post {
+                    removeAllViews()
+                    addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                }
                 webView.loadUrl(lastKnownUrl ?: "about:blank")
                 return true
             }
@@ -132,17 +159,55 @@ class PlayerWebView @JvmOverloads constructor(
             }
 
             override fun onPermissionRequest(request: PermissionRequest) {
-                // No page origin gets microphone permission by default.
                 request.deny()
             }
 
-            override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean {
-                return false
-            }
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message?,
+            ): Boolean = false
         }
     }
 
-    private fun injectAgent() {
+    /** Registers the agent before navigation in every supported frame. */
+    private fun installFrameAgent() {
+        val supportsMessages = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        val supportsDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        if (!supportsMessages || !supportsDocumentStart) return
+
+        try {
+            WebViewCompat.addWebMessageListener(
+                webView,
+                "CinesyncFrameBridge",
+                setOf("*"),
+                object : WebViewCompat.WebMessageListener {
+                    override fun onPostMessage(
+                        view: WebView,
+                        message: WebMessageCompat,
+                        sourceOrigin: Uri,
+                        isMainFrame: Boolean,
+                        replyProxy: JavaScriptReplyProxy,
+                    ) {
+                        if (sourceOrigin.scheme != "http" && sourceOrigin.scheme != "https") return
+                        val raw = message.data ?: return
+                        if (raw.length > MAX_BRIDGE_MESSAGE_CHARS) return
+                        handleAgentMessage(raw, replyProxy, isMainFrame)
+                    }
+                },
+            )
+            val script = context.assets.open("sync-agent.js").bufferedReader().use { it.readText() }
+            documentStartScript = WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
+            frameMessagingEnabled = true
+        } catch (e: Exception) {
+            listener?.onAgentLog("WARN", "Frame-aware player bridge unavailable: ${e.message}")
+            frameMessagingEnabled = false
+        }
+    }
+
+    /** Main-frame fallback for WebView providers without document-start messaging. */
+    private fun injectAgentFallback() {
         try {
             val script = context.assets.open("sync-agent.js").bufferedReader().use { it.readText() }
             webView.evaluateJavascript(script, null)
@@ -168,7 +233,6 @@ class PlayerWebView @JvmOverloads constructor(
         webView.loadUrl(safe)
     }
 
-    /** Loads an empty page, so the room shows a clean placeholder until a URL is picked. */
     fun loadBlank() {
         lastKnownUrl = null
         webView.loadUrl("about:blank")
@@ -176,13 +240,15 @@ class PlayerWebView @JvmOverloads constructor(
 
     fun setCinemaMode(enabled: Boolean) {
         cinemaModeEnabled = enabled
-        webView.evaluateJavascript("window.__cinesync&&window.__cinesync.setCinemaMode($enabled);", null)
+        dispatchCommand("""{"command":"setCinemaMode","enabled":$enabled}""", fallback =
+            "window.__cinesync&&window.__cinesync.setCinemaMode($enabled);")
     }
 
     /** Sets HTML media volume/mute state, without changing Android system volume. */
     fun setSiteVolumeMax(enabled: Boolean) {
         forceSiteVolume = enabled
-        webView.evaluateJavascript("window.__cinesync&&window.__cinesync.setForceAudible($enabled);", null)
+        dispatchCommand("""{"command":"setForceAudible","enabled":$enabled}""", fallback =
+            "window.__cinesync&&window.__cinesync.setForceAudible($enabled);")
     }
 
     fun reload() = webView.reload()
@@ -194,26 +260,182 @@ class PlayerWebView @JvmOverloads constructor(
     fun webView(): WebView = webView
 
     override fun send(command: PlayerCommand) {
-        val js = when (command) {
-            PlayerCommand.Play -> "window.__cinesync&&window.__cinesync.play();"
-            PlayerCommand.Pause -> "window.__cinesync&&window.__cinesync.pause();"
-            is PlayerCommand.PlayAt -> "window.__cinesync&&window.__cinesync.playAt(${command.positionMs});"
-            is PlayerCommand.PauseAt -> "window.__cinesync&&window.__cinesync.pauseAt(${command.positionMs});"
-            is PlayerCommand.SeekTo -> "window.__cinesync&&window.__cinesync.seekTo(${command.positionMs},${command.resumePlaying});"
-            is PlayerCommand.SetRate -> "window.__cinesync&&window.__cinesync.setRate(${command.rate});"
-            is PlayerCommand.SetCinemaMode -> {
-                cinemaModeEnabled = command.enabled
-                "window.__cinesync&&window.__cinesync.setCinemaMode(${command.enabled});"
-            }
-            PlayerCommand.GetState -> "window.__cinesync&&window.CinesyncBridge&&window.CinesyncBridge.onAgentEvent(JSON.stringify({type:'state',payload:JSON.parse(window.__cinesync.getState())}));"
-        }
-        post { webView.evaluateJavascript(js, null) }
+        if (command is PlayerCommand.SetCinemaMode) cinemaModeEnabled = command.enabled
+        post { dispatchPlayerCommand(command) }
     }
+
+    private fun dispatchPlayerCommand(command: PlayerCommand) {
+        val payload = when (command) {
+            PlayerCommand.Play -> """{"command":"play"}"""
+            PlayerCommand.Pause -> """{"command":"pause"}"""
+            is PlayerCommand.PlayAt -> """{"command":"playAt","positionMs":${command.positionMs}}"""
+            is PlayerCommand.PauseAt -> """{"command":"pauseAt","positionMs":${command.positionMs}}"""
+            is PlayerCommand.SeekTo -> """{"command":"seekTo","positionMs":${command.positionMs},"resumePlaying":${command.resumePlaying}}"""
+            is PlayerCommand.SetRate -> """{"command":"setRate","rate":${command.rate}}"""
+            is PlayerCommand.SetCinemaMode -> """{"command":"setCinemaMode","enabled":${command.enabled}}"""
+            PlayerCommand.GetState -> """{"command":"getState"}"""
+        }
+        if (frameMessagingEnabled) {
+            val targets = if (command == PlayerCommand.GetState) {
+                frameReplies.values.distinct()
+            } else {
+                selectedFrameId?.let { frameReplies[it] }?.let(::listOf).orEmpty()
+            }
+            if (targets.isNotEmpty()) {
+                targets.forEach { proxy ->
+                    try { proxy.postMessage(payload) } catch (_: Exception) { }
+                }
+                return
+            }
+        }
+        webView.evaluateJavascript(fallbackJavaScript(command), null)
+    }
+
+    private fun dispatchCommand(payload: String, fallback: String) {
+        post {
+            if (frameMessagingEnabled) {
+                val proxy = selectedFrameId?.let { frameReplies[it] }
+                if (proxy != null) {
+                    try {
+                        proxy.postMessage(payload)
+                        return@post
+                    } catch (_: Exception) { }
+                }
+            }
+            webView.evaluateJavascript(fallback, null)
+        }
+    }
+
+    private fun fallbackJavaScript(command: PlayerCommand): String = when (command) {
+        PlayerCommand.Play -> "window.__cinesync&&window.__cinesync.play();"
+        PlayerCommand.Pause -> "window.__cinesync&&window.__cinesync.pause();"
+        is PlayerCommand.PlayAt -> "window.__cinesync&&window.__cinesync.playAt(${command.positionMs});"
+        is PlayerCommand.PauseAt -> "window.__cinesync&&window.__cinesync.pauseAt(${command.positionMs});"
+        is PlayerCommand.SeekTo -> "window.__cinesync&&window.__cinesync.seekTo(${command.positionMs},${command.resumePlaying});"
+        is PlayerCommand.SetRate -> "window.__cinesync&&window.__cinesync.setRate(${command.rate});"
+        is PlayerCommand.SetCinemaMode -> "window.__cinesync&&window.__cinesync.setCinemaMode(${command.enabled});"
+        PlayerCommand.GetState -> "window.__cinesync&&window.CinesyncBridge&&window.CinesyncBridge.onAgentEvent(JSON.stringify({type:'state',payload:JSON.parse(window.__cinesync.getState())}));"
+    }
+
+    /** Receives frame reports on the WebView UI thread and selects the best media frame. */
+    private fun handleAgentMessage(
+        raw: String,
+        replyProxy: JavaScriptReplyProxy?,
+        isMainFrameFromWebView: Boolean?,
+    ) {
+        try {
+            val obj = json.parseToJsonElement(raw).jsonObject
+            val type = obj["type"]?.jsonPrimitive?.content ?: return
+            val frameId = obj["frameId"]?.jsonPrimitive?.content ?: if (isMainFrameFromWebView == true) "main" else "unknown"
+            val isMainFrame = isMainFrameFromWebView
+                ?: (obj["mainFrame"]?.jsonPrimitive?.content == "true")
+            if (replyProxy != null) {
+                frameReplies[frameId] = replyProxy
+                while (frameReplies.size > MAX_FRAME_REPLIES) {
+                    val oldestFrame = frameReplies.keys.firstOrNull() ?: break
+                    frameReplies.remove(oldestFrame)
+                    frameStates.remove(oldestFrame)
+                    if (selectedFrameId == oldestFrame) selectedFrameId = null
+                }
+            }
+            val payload = obj["payload"]?.jsonObject
+
+            when (type) {
+                "ready", "hook" -> {
+                    listener?.onAgentReady(payload?.get("hooks")?.jsonPrimitive?.intOrNull ?: 0)
+                    if ((type == "ready" || type == "hook") && replyProxy != null) {
+                        try {
+                            replyProxy.postMessage("""{"command":"setCinemaMode","enabled":$cinemaModeEnabled}""")
+                            replyProxy.postMessage("""{"command":"setForceAudible","enabled":$forceSiteVolume}""")
+                        } catch (_: Exception) { }
+                    }
+                }
+                "missing" -> {
+                    frameStates.remove(frameId)
+                    if (selectedFrameId == frameId) selectBestFrame()
+                    if (frameStates.isEmpty()) {
+                        listener?.onAgentMissing(payload?.get("reason")?.jsonPrimitive?.content ?: "unknown")
+                    }
+                }
+                "buffering" -> listener?.onBuffering(payload?.get("stalled")?.jsonPrimitive?.content == "true")
+                "blocked" -> listener?.onPlaybackBlocked(
+                    payload?.get("reason")?.jsonPrimitive?.content ?: "Playback was blocked by the page"
+                )
+                "cinema" -> listener?.onCinemaStatus(
+                    payload?.get("enabled")?.jsonPrimitive?.content == "true",
+                    payload?.get("available")?.jsonPrimitive?.content == "true",
+                )
+                "cinemaUnavailable" -> listener?.onCinemaUnavailable(
+                    payload?.get("reason")?.jsonPrimitive?.content ?: "player_not_accessible"
+                )
+                "log" -> listener?.onAgentLog(
+                    payload?.get("level")?.jsonPrimitive?.content ?: "debug",
+                    payload?.get("message")?.jsonPrimitive?.content ?: "",
+                )
+                "state", "tick", "primary", "play", "pause", "seek", "rate" -> {
+                    if (payload != null) {
+                        val hooks = payload["hooks"]?.jsonPrimitive?.intOrNull ?: 0
+                        val playerState = PlayerState(
+                            positionMs = payload["pos"]?.jsonPrimitive?.longOrNull ?: 0L,
+                            durationMs = payload["dur"]?.jsonPrimitive?.longOrNull ?: 0L,
+                            paused = payload["paused"]?.jsonPrimitive?.content != "false",
+                            rate = payload["rate"]?.jsonPrimitive?.content?.toFloatOrNull() ?: 1f,
+                            stalled = payload["stalled"]?.jsonPrimitive?.content == "true",
+                            hooked = hooks > 0,
+                            hookCount = hooks,
+                        )
+                        if (playerState.hooked) {
+                            frameStates[frameId] = FrameState(
+                                state = playerState,
+                                score = payload["score"]?.jsonPrimitive?.doubleOrNull ?: fallbackScore(playerState),
+                                isMainFrame = isMainFrame,
+                                reportedAtMs = System.currentTimeMillis(),
+                            )
+                            selectBestFrame()
+                        } else {
+                            frameStates.remove(frameId)
+                            if (selectedFrameId == frameId) selectBestFrame()
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Malformed or page-crafted bridge input is ignored.
+        }
+    }
+
+    private fun selectBestFrame() {
+        val now = System.currentTimeMillis()
+        val best = frameStates.entries
+            .filter { now - it.value.reportedAtMs <= FRAME_STATE_MAX_AGE_MS }
+            .maxWithOrNull(
+                compareBy<Map.Entry<String, FrameState>> { it.value.score }
+                    .thenBy { if (it.value.isMainFrame) 1 else 0 }
+                    .thenBy { it.value.state.positionMs },
+            )
+        if (best == null) {
+            selectedFrameId = null
+            listener?.onPlayerState(PlayerState())
+            return
+        }
+        selectedFrameId = best.key
+        listener?.onPlayerState(best.value.state)
+    }
+
+    private fun fallbackScore(state: PlayerState): Double =
+        (if (!state.paused) 20.0 else 0.0) + minOf(state.durationMs / 60_000.0, 120.0)
 
     fun destroy() {
         listener = null
+        frameReplies.clear()
+        frameStates.clear()
+        try { documentStartScript?.remove() } catch (_: Exception) { }
+        documentStartScript = null
         removeView(webView)
         webView.stopLoading()
+        if (frameMessagingEnabled && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            try { WebViewCompat.removeWebMessageListener(webView, "CinesyncFrameBridge") } catch (_: Exception) { }
+        }
         webView.removeJavascriptInterface("CinesyncBridge")
         webView.destroy()
     }
@@ -221,43 +443,8 @@ class PlayerWebView @JvmOverloads constructor(
     private inner class Bridge {
         @android.webkit.JavascriptInterface
         fun onAgentEvent(raw: String) {
-            if (raw.length > 8_192) return
-            try {
-                val obj = json.parseToJsonElement(raw).jsonObject
-                val type = obj["type"]?.jsonPrimitive?.content ?: return
-                val p = obj["payload"]?.jsonObject
-                when (type) {
-                    "ready", "hook" -> listener?.onAgentReady(p?.get("hooks")?.jsonPrimitive?.intOrNull ?: 0)
-                    "missing" -> listener?.onAgentMissing(p?.get("reason")?.jsonPrimitive?.content ?: "unknown")
-                    "buffering" -> listener?.onBuffering(p?.get("stalled")?.jsonPrimitive?.content == "true")
-                    "blocked" -> listener?.onPlaybackBlocked(
-                        p?.get("reason")?.jsonPrimitive?.content ?: "Playback was blocked by the page"
-                    )
-                    "cinema" -> {
-                        val enabled = p?.get("enabled")?.jsonPrimitive?.content == "true"
-                        val available = p?.get("available")?.jsonPrimitive?.content == "true"
-                        listener?.onCinemaStatus(enabled, available)
-                    }
-                    "cinemaUnavailable" -> listener?.onCinemaUnavailable(
-                        p?.get("reason")?.jsonPrimitive?.content ?: "player_not_accessible"
-                    )
-                    "state", "tick", "primary", "play", "pause", "seek", "rate" -> {
-                        if (p != null) {
-                            val state = PlayerState(
-                                positionMs = p["pos"]?.jsonPrimitive?.longOrNull ?: 0L,
-                                durationMs = p["dur"]?.jsonPrimitive?.longOrNull ?: 0L,
-                                paused = p["paused"]?.jsonPrimitive?.content != "false",
-                                rate = p["rate"]?.jsonPrimitive?.content?.toFloatOrNull() ?: 1f,
-                                stalled = p["stalled"]?.jsonPrimitive?.content == "true",
-                                hookCount = p["hooks"]?.jsonPrimitive?.intOrNull ?: 0,
-                            ).let { parsed -> parsed.copy(hooked = parsed.hookCount > 0) }
-                            listener?.onPlayerState(state)
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Malformed or page-crafted bridge input is ignored.
-            }
+            if (raw.length > MAX_BRIDGE_MESSAGE_CHARS) return
+            post { handleAgentMessage(raw, null, null) }
         }
 
         @android.webkit.JavascriptInterface
@@ -285,5 +472,11 @@ class PlayerWebView @JvmOverloads constructor(
             val uri = Uri.parse(candidate)
             if (uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) uri.toString() else null
         } catch (_: Exception) { null }
+    }
+
+    private companion object {
+        const val MAX_BRIDGE_MESSAGE_CHARS = 8_192
+        const val FRAME_STATE_MAX_AGE_MS = 15_000L
+        const val MAX_FRAME_REPLIES = 64
     }
 }
