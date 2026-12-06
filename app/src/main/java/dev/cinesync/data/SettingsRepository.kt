@@ -9,18 +9,78 @@ import kotlinx.coroutines.flow.map
 
 private val Context.settingsStore by preferencesDataStore(name = "cinesync_settings")
 
-class SettingsRepository(private val context: Context) {
-    private val displayNameKey = stringPreferencesKey("display_name")
-    private val lastUrlKey = stringPreferencesKey("last_url")
+/** User profile as stored on the device. */
+data class Profile(
+    val loaded: Boolean,
+    val name: String,
+)
 
-    val displayName: Flow<String> = context.settingsStore.data.map { it[displayNameKey] ?: "Movie fan" }
-    val lastUrl: Flow<String> = context.settingsStore.data.map { it[lastUrlKey] ?: "" }
+/** One entry of the "recent rooms" list shown on the home screen. */
+data class RoomHistoryEntry(
+    val code: String,
+    val timestamp: Long,
+    val wasHost: Boolean,
+)
 
-    suspend fun setDisplayName(name: String) {
-        context.settingsStore.edit { it[displayNameKey] = name.trim().take(40).ifBlank { "Movie fan" } }
+class SettingsRepository(context: Context) {
+
+    private val store = context.settingsStore
+
+    private companion object {
+        val DISPLAY_NAME = stringPreferencesKey("display_name")
+        val ROOM_HISTORY = stringPreferencesKey("room_history")
+
+        const val MAX_HISTORY = 3
+
+        /** Record separator. */
+        const val RECORD_SEP = "\n"
+
+        /** Field separator inside one record. */
+        const val FIELD_SEP = "|"
     }
 
-    suspend fun setLastUrl(url: String) {
-        context.settingsStore.edit { it[lastUrlKey] = url.trim().take(4096) }
+    val profile: Flow<Profile> =
+        store.data.map { Profile(loaded = true, name = it[DISPLAY_NAME]?.trim().orEmpty()) }
+
+    val roomHistory: Flow<List<RoomHistoryEntry>> =
+        store.data.map { prefs -> parseHistory(prefs[ROOM_HISTORY]) }
+
+    suspend fun setDisplayName(name: String) {
+        store.edit {
+            it[DISPLAY_NAME] = name.trim().take(40)
+        }
+    }
+
+    /** Records a room visit, keeping only the most recent [MAX_HISTORY]. */
+    suspend fun recordRoom(code: String, wasHost: Boolean) {
+        store.edit { prefs ->
+            val existing = parseHistory(prefs[ROOM_HISTORY])
+                .filterNot { it.code.equals(code, ignoreCase = true) }
+
+            val updated = (listOf(
+                RoomHistoryEntry(code.uppercase(), System.currentTimeMillis(), wasHost)
+            ) + existing)
+                .sortedByDescending { it.timestamp }
+                .take(MAX_HISTORY)
+
+            prefs[ROOM_HISTORY] = updated.joinToString(RECORD_SEP) { entry ->
+                "${entry.code}$FIELD_SEP${entry.timestamp}$FIELD_SEP${if (entry.wasHost) "h" else "g"}"
+            }
+        }
+    }
+
+    private fun parseHistory(raw: String?): List<RoomHistoryEntry> {
+        val text = raw.orEmpty()
+        if (text.isBlank()) return emptyList()
+        return text.split(RECORD_SEP)
+            .mapNotNull { line ->
+                val parts = line.split(FIELD_SEP)
+                if (parts.size < 2) return@mapNotNull null
+                val ts = parts[1].toLongOrNull() ?: 0L
+                val host = parts.getOrNull(2) == "h"
+                RoomHistoryEntry(parts[0], ts, host)
+            }
+            .sortedByDescending { it.timestamp }
+            .take(MAX_HISTORY)
     }
 }

@@ -1,209 +1,203 @@
 package dev.cinesync.ui.screens
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.awaitPointerEventScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import dev.cinesync.sync.SyncUiState
+import dev.cinesync.sync.PlayerState
+import dev.cinesync.ui.components.ChatMessage
+import dev.cinesync.ui.components.ChatPanel
+import dev.cinesync.ui.components.PlaybackController
 import dev.cinesync.ui.theme.*
 import dev.cinesync.web.PlayerWebView
 
+/**
+ * The room.
+ *
+ *  - thin top bar: back on the left, copy-code and browser icons on the right
+ *  - 16:9 video area underneath (touch does nothing there)
+ *  - playback controller
+ *  - chat
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoomScreen(
     roomCode: String,
-    uiState: SyncUiState,
     webView: PlayerWebView,
-    onLoadUrl: (String) -> Unit,
-    onPlay: (Long) -> Unit,
-    onPause: (Long) -> Unit,
-    onSeek: (Long, Boolean) -> Unit,
-    onLeave: () -> Unit,
+    playerState: PlayerState,
+    hasContent: Boolean,
+    chatMessages: List<ChatMessage>,
+    onBack: () -> Unit,
+    onOpenBrowser: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onSendChat: (String) -> Unit,
 ) {
-    var urlInput by remember { mutableStateOf("") }
-    var showUrlDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val clipboard = LocalClipboardManager.current
+    var landscape by remember { mutableStateOf(false) }
+    var copied by remember { mutableStateOf(false) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Room: $roomCode", style = CineType.H2, color = TextPrimary)
-                        Surface(
-                            color = if (uiState.partnerPresent) Mint.copy(alpha = 0.2f) else Coral.copy(alpha = 0.2f),
-                            shape = RoundedCornerShape(16.dp),
-                        ) {
-                            Text(
-                                text = if (uiState.partnerPresent) "Partner Connected" else "Waiting for Partner...",
-                                color = if (uiState.partnerPresent) Mint else Coral,
-                                style = CineType.Caption,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onLeave) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Leave", tint = TextPrimary)
-                    }
-                },
-                actions = {
-                    Button(
-                        onClick = { showUrlDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = VioletDeep),
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        Text("Open Link", color = Lilac)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = InkRaised),
-            )
-        },
-        containerColor = Ink,
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            // The WebView container showing the movie page
-            AndroidView(
-                factory = { webView },
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            // Bottom overlay bar with quick play/pause and time status
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                color = InkRaised.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, InkBorder),
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column {
-                        Text(
-                            text = if (uiState.localPlayer.hooked) "Player Active" else "Looking for Player...",
-                            style = CineType.Caption,
-                            color = if (uiState.localPlayer.hooked) Mint else Amber,
-                        )
-                        Text(
-                            text = formatTime(uiState.localPlayer.positionMs),
-                            style = CineType.H2,
-                            color = TextPrimary,
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        IconButton(
-                            onClick = {
-                                if (uiState.localPlayer.paused) {
-                                    onPlay(uiState.localPlayer.positionMs)
-                                } else {
-                                    onPause(uiState.localPlayer.positionMs)
-                                }
-                            },
-                            modifier = Modifier
-                                .background(Violet, RoundedCornerShape(12.dp))
-                                .size(48.dp),
-                        ) {
-                            Text(
-                                text = if (uiState.localPlayer.paused) "▶" else "⏸",
-                                color = Ink,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Toast banner if any
-            uiState.toast?.let { msg ->
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 16.dp),
-                    color = InkCard,
-                    shape = RoundedCornerShape(8.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Violet),
-                ) {
-                    Text(
-                        text = msg,
-                        color = TextPrimary,
-                        style = CineType.Body,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
-            }
+    // Restore the device orientation when we leave the room.
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
         }
     }
 
-    if (showUrlDialog) {
-        AlertDialog(
-            onDismissRequest = { showUrlDialog = false },
-            title = { Text("Open Movie URL", color = TextPrimary) },
-            text = {
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    placeholder = { Text("https://example.com/video") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Violet,
-                        unfocusedBorderColor = InkBorder,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                    ),
+    Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
+        Column(modifier = Modifier.fillMaxSize()) {
+
+            // ── Thin top bar ───────────────────────────────────────────────
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .background(InkRaised),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextPrimary,
+                    )
+                }
+
+                Text(
+                    text = roomCode,
+                    color = TextSecondary,
+                    fontSize = 15.sp,
+                    letterSpacing = 4.sp,
+                    style = CineType.H2,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
                 )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (urlInput.isNotBlank()) {
-                            onLoadUrl(urlInput)
-                            showUrlDialog = false
-                            urlInput = ""
+
+                IconButton(onClick = {
+                    clipboard.setText(AnnotatedString(roomCode))
+                    copied = true
+                }) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = "Copy room code",
+                        tint = if (copied) Mint else TextPrimary,
+                    )
+                }
+                IconButton(onClick = onOpenBrowser) {
+                    Icon(
+                        imageVector = Icons.Default.Language,
+                        contentDescription = "Open browser",
+                        tint = TextPrimary,
+                    )
+                }
+            }
+
+            // ── 16:9 video area ─────────────────────────────────────────────
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(Color.Black),
+            ) {
+                AndroidView(
+                    factory = { _ ->
+                        // The same WebView instance is also used by the browser
+                        // screen, so detach it from any previous parent first.
+                        webView.apply {
+                            (parent as? android.view.ViewGroup)?.removeView(this)
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Violet),
-                ) {
-                    Text("Load & Sync", color = Ink)
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                if (!hasContent) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Tap the browser icon to pick something to watch",
+                            style = CineType.Body,
+                            color = TextDisabled,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(24.dp),
+                        )
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showUrlDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            },
-            containerColor = InkRaised,
-        )
+
+                // The video area deliberately ignores touch input.
+                TouchBlocker()
+            }
+
+            // ── Controller ─────────────────────────────────────────────────
+            PlaybackController(
+                playing = !playerState.paused && playerState.hooked,
+                positionMs = playerState.positionMs,
+                durationMs = playerState.durationMs,
+                landscape = landscape,
+                onSeekBy = onSeekBy,
+                onTogglePlay = onTogglePlay,
+                onToggleLandscape = {
+                    landscape = !landscape
+                    activity?.requestedOrientation = if (landscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_USER
+                    }
+                },
+            )
+
+            // ── Chat ───────────────────────────────────────────────────────
+            ChatPanel(
+                messages = chatMessages,
+                onSend = onSendChat,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
-private fun formatTime(ms: Long): String {
-    val totalSec = ms / 1000
-    val min = totalSec / 60
-    val sec = totalSec % 60
-    val hr = min / 60
-    val remMin = min % 60
-    return if (hr > 0) String.format("%d:%02d:%02d", hr, remMin, sec) else String.format("%d:%02d", remMin, sec)
+/**
+ * Consumes every pointer event so the video surface never reacts to taps.
+ */
+@Composable
+private fun TouchBlocker() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                            .changes
+                            .forEach { it.consume() }
+                    }
+                }
+            },
+    )
 }

@@ -1,29 +1,40 @@
 package dev.cinesync.ui
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.cinesync.data.RoomHistoryEntry
+import dev.cinesync.data.SettingsRepository
 import dev.cinesync.sync.PlayerState
 import dev.cinesync.sync.SyncEngine
+import dev.cinesync.ui.components.ChatMessage
+import dev.cinesync.ui.screens.BrowserScreen
 import dev.cinesync.ui.screens.HomeScreen
+import dev.cinesync.ui.screens.NameSetupScreen
 import dev.cinesync.ui.screens.RoomScreen
+import dev.cinesync.ui.screens.SettingsScreen
 import dev.cinesync.web.AgentEventListener
 import dev.cinesync.web.PlayerWebView
 import kotlinx.coroutines.launch
+
+private enum class Screen { HOME, SETTINGS, ROOM, BROWSER }
+
+private data class ActiveRoom(val code: String, val isHost: Boolean)
 
 @Composable
 fun CinesyncApp() {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
+    val settings = remember { SettingsRepository(context) }
+
+    // loaded == false means DataStore has not answered yet.
+    val profile by remember { settings.profile }
+        .collectAsStateWithLifecycle(initialValue = dev.cinesync.data.Profile(loaded = false, name = ""))
+    val history by remember { settings.roomHistory }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
 
     val webView = remember {
-        PlayerWebView(context).apply {
-            load("https://www.youtube.com/embed/jfKfPfyJRdk")
-        }
+        PlayerWebView(context).apply { loadBlank() }
     }
 
     val engine = remember {
@@ -35,6 +46,12 @@ fun CinesyncApp() {
     }
 
     val uiState by engine.state.collectAsStateWithLifecycle()
+
+    var screen by remember { mutableStateOf(Screen.HOME) }
+    var activeRoom by remember { mutableStateOf<ActiveRoom?>(null) }
+    var contentUrl by remember { mutableStateOf<String?>(null) }
+    val chatMessages = remember { mutableStateListOf<ChatMessage>() }
+    var messageCounter by remember { mutableLongStateOf(0L) }
 
     DisposableEffect(webView) {
         webView.setAgentListener(object : AgentEventListener {
@@ -50,22 +67,122 @@ fun CinesyncApp() {
         }
     }
 
-    val roomCode = uiState.roomCode
-    if (roomCode == null) {
-        HomeScreen(
-            onCreateRoom = { code -> scope.launch { engine.createRoom(code) } },
-            onJoinRoom = { code, hostAddress -> scope.launch { engine.joinRoom(code, hostAddress) } },
+    // ── Name setup on first launch ────────────────────────────────────────
+    if (!profile.loaded) return
+    if (profile.name.isEmpty()) {
+        NameSetupScreen(onSave = { name ->
+            scope.launch { settings.setDisplayName(name) }
+        })
+        return
+    }
+
+    when (screen) {
+        Screen.HOME -> HomeScreen(
+            displayName = profile.name,
+            history = history,
+            onOpenSettings = { screen = Screen.SETTINGS },
+            onCreateRoom = {
+                val code = generateRoomCode()
+                scope.launch {
+                    engine.createRoom(code)
+                    settings.recordRoom(code, wasHost = true)
+                    activeRoom = ActiveRoom(code, isHost = true)
+                    contentUrl = null
+                    screen = Screen.ROOM
+                }
+            },
+            onJoinRoom = { code ->
+                if (code.isNotBlank()) {
+                    scope.launch {
+                        engine.joinRoom(code)
+                        settings.recordRoom(code, wasHost = false)
+                        activeRoom = ActiveRoom(code, isHost = false)
+                        contentUrl = null
+                        screen = Screen.ROOM
+                    }
+                }
+            },
+            onOpenHistoryRoom = { entry: RoomHistoryEntry ->
+                scope.launch {
+                    if (entry.wasHost) {
+                        engine.createRoom(entry.code)
+                    } else {
+                        engine.joinRoom(entry.code)
+                    }
+                    activeRoom = ActiveRoom(entry.code, entry.wasHost)
+                    contentUrl = null
+                    screen = Screen.ROOM
+                }
+            },
         )
-    } else {
-        RoomScreen(
-            roomCode = roomCode,
-            uiState = uiState,
+
+        Screen.SETTINGS -> SettingsScreen(
+            displayName = profile.name,
+            onBack = { screen = Screen.HOME },
+            onRename = { newName ->
+                scope.launch {
+                    settings.setDisplayName(newName)
+                }
+            },
+        )
+
+        Screen.ROOM -> {
+            val room = activeRoom
+            if (room == null) {
+                screen = Screen.HOME
+            } else {
+                RoomScreen(
+                    roomCode = room.code,
+                    webView = webView,
+                    playerState = uiState.localPlayer,
+                    hasContent = contentUrl != null,
+                    chatMessages = chatMessages,
+                    onBack = {
+                        engine.leave()
+                        activeRoom = null
+                        screen = Screen.HOME
+                    },
+                    onOpenBrowser = { screen = Screen.BROWSER },
+                    onTogglePlay = {
+                        val state = uiState.localPlayer
+                        if (state.paused) engine.onLocalPlay(state.positionMs)
+                        else engine.onLocalPause(state.positionMs)
+                    },
+                    onSeekBy = { deltaMs ->
+                        val state = uiState.localPlayer
+                        val target = (state.positionMs + deltaMs).coerceAtLeast(0L)
+                        engine.onLocalSeek(target, !state.paused)
+                    },
+                    onSendChat = { text ->
+                        chatMessages.add(
+                            ChatMessage(
+                                id = messageCounter++,
+                                text = text,
+                                mine = true,
+                                timestamp = System.currentTimeMillis(),
+                            )
+                        )
+                        engine.sendChat(text)
+                    },
+                )
+            }
+        }
+
+        Screen.BROWSER -> BrowserScreen(
             webView = webView,
-            onLoadUrl = { url -> engine.loadUrl(url) },
-            onPlay = { pos -> engine.onLocalPlay(pos) },
-            onPause = { pos -> engine.onLocalPause(pos) },
-            onSeek = { pos, resume -> engine.onLocalSeek(pos, resume) },
-            onLeave = { engine.leave() },
+            initialUrl = contentUrl.orEmpty(),
+            onBackToRoom = { screen = Screen.ROOM },
+            onOpenInPlayer = { url ->
+                contentUrl = url
+                engine.loadUrl(url)
+                screen = Screen.ROOM
+            },
         )
     }
+}
+
+/** 6 characters from an unambiguous alphabet (no 0/O or 1/I confusion). */
+private fun generateRoomCode(): String {
+    val alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+    return (1..6).map { alphabet.random() }.joinToString("")
 }

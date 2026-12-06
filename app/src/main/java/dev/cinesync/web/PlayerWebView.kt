@@ -134,6 +134,12 @@ class PlayerWebView @JvmOverloads constructor(
         webView.loadUrl(safe)
     }
 
+    /** Loads an empty page, so the room shows a clean placeholder until a URL is picked. */
+    fun loadBlank() {
+        lastKnownUrl = null
+        webView.loadUrl("about:blank")
+    }
+
     fun reload() = webView.reload()
     fun goBack(): Boolean = if (webView.canGoBack()) { webView.goBack(); true } else false
     fun currentUrl(): String? = webView.url
