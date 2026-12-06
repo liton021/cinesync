@@ -284,10 +284,12 @@ internal class FirebaseRoomTransport(
         val path = root["path"]
         if (path !is JsonPrimitive) return
         val pathText = path.contentOrNull ?: return
-        // The first event is a snapshot of the whole messages node. Replaying it
-        // would fire last session's PLAY/SEEK at whoever just joined, so the
-        // stream only carries live pushes from here on.
-        if (pathText.endsWith("/messages")) return
+        // The first event of the stream is a snapshot of the whole node, and
+        // Realtime Database reports its path relative to the subscription ("/").
+        // Replaying it would fire last session's PLAY/SEEK at whoever just
+        // joined, so only live pushes are handled here. Chat history is fetched
+        // separately by loadChatHistory.
+        if (pathText == "/" || pathText.endsWith("/messages")) return
         val value = root["data"] ?: return
         if (value !is JsonObject) return
 
