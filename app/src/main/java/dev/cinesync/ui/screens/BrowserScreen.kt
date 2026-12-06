@@ -1,5 +1,6 @@
 package dev.cinesync.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -109,9 +110,7 @@ fun BrowserScreen(
                             labelColor = TextSecondary,
                             containerColor = InkCard,
                         ),
-                        border = SuggestionChipDefaults.suggestionChipBorder(
-                            borderColor = InkBorder,
-                        ),
+                        border = BorderStroke(1.dp, InkBorder),
                     )
                 }
             }
