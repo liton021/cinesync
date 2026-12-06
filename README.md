@@ -46,7 +46,7 @@ See [docs/LEGAL.md](docs/LEGAL.md) for the honest version of this.
 
 ## Current status
 
-`v0.2.3` ships cinema mode (hiding surrounding webpage UI when a video element is active), fixes the play/pause command bug that caused instant auto-stopping, and refines Back navigation and browser controls. **Cross-device sync is not yet
+`v0.2.5` fixes the YouTube 1-second auto-stop bug by switching cinema mode from `visibility:hidden` to `opacity:0` / `pointer-events:none` (preventing YouTube's JS player engine from treating the page as hidden/backgrounded). **Cross-device sync is not yet
 wired up**: rooms are created and joined, the player is hooked and controlled
 locally, but messages are not yet carried between two phones. That needs a relay
 both phones can reach, which is the next milestone (see

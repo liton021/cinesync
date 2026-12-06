@@ -100,7 +100,7 @@ jobs:
             - Room create/join screens
             - Room, browser, and system Back navigation
             - Browser page Back, Forward, and Reload controls
-            - Cinema mode: hides surrounding page chrome when an accessible HTML5 video is found
+            - Cinema mode: hides surrounding page chrome using opacity isolation (preventing YouTube background pause)
             - Direct play/pause commands; playback-blocked feedback
             - **Not yet:** cross-device sync (needs a relay backend; see docs/ROADMAP.md)
 

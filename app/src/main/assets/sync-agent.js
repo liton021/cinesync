@@ -120,11 +120,19 @@
       if (!document.getElementById(cinemaStyleId)) {
         var style = document.createElement('style');
         style.id = cinemaStyleId;
+        // NOTE: We hide surrounding chrome via opacity:0 / pointer-events:none instead of visibility:hidden,
+        // so that YouTube's JS player engine does not consider the page hidden and pause the video.
         style.textContent =
           'html,body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}' +
-          'body *{visibility:hidden!important;}' +
-          'video[data-cinesync-active="true"]{display:block!important;visibility:visible!important;position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;object-fit:contain!important;background:#000!important;z-index:2147483647!important;}' +
-          'video[data-cinesync-active="true"]::-webkit-media-controls{display:none!important;}';
+          'body *{opacity:0!important;pointer-events:none!important;}' +
+          'video[data-cinesync-active="true"], video[data-cinesync-active="true"] * {' +
+            'opacity:1!important;visibility:visible!important;pointer-events:auto!important;' +
+          '}' +
+          'video[data-cinesync-active="true"]{' +
+            'display:block!important;position:fixed!important;inset:0!important;' +
+            'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;' +
+            'margin:0!important;object-fit:contain!important;background:#000!important;z-index:2147483647!important;' +
+          '}';
         (document.head || document.documentElement).appendChild(style);
       }
       reportCinemaAvailability(true);
