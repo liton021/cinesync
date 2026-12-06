@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.cinesync.data.RoomHistoryEntry
 import dev.cinesync.data.SettingsRepository
+import dev.cinesync.sync.PlayerCommand
 import dev.cinesync.sync.PlayerState
 import dev.cinesync.sync.SyncEngine
 import dev.cinesync.ui.components.ChatMessage
