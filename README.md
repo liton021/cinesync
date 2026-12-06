@@ -46,7 +46,7 @@ See [docs/LEGAL.md](docs/LEGAL.md) for the honest version of this.
 
 ## Current status
 
-`v0.2.5` fixes the YouTube 1-second auto-stop bug by switching cinema mode from `visibility:hidden` to `opacity:0` / `pointer-events:none` (preventing YouTube's JS player engine from treating the page as hidden/backgrounded). **Cross-device sync is not yet
+`v0.2.6` splits the app into two independent WebView instances: one dedicated to the room player (`playerWebView`), and one for searching/browsing (`browserWebView`). This ensures that switching to the browser or returning to the room never unloads or resets the active video session. **Cross-device sync is not yet
 wired up**: rooms are created and joined, the player is hooked and controlled
 locally, but messages are not yet carried between two phones. That needs a relay
 both phones can reach, which is the next milestone (see

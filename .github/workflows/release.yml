@@ -100,8 +100,8 @@ jobs:
             - Room create/join screens
             - Room, browser, and system Back navigation
             - Browser page Back, Forward, and Reload controls
-            - Cinema mode: hides surrounding page chrome using opacity isolation (preventing YouTube background pause)
-            - Direct play/pause commands; playback-blocked feedback
+            - Dual-WebView architecture (independent player and browser sessions)
+            - Cinema mode: hides surrounding page chrome (preventing YouTube background pause)
             - **Not yet:** cross-device sync (needs a relay backend; see docs/ROADMAP.md)
 
             Cinema mode cannot control inaccessible cross-origin frames, DRM players, or sites that prevent page scripting. Use the site's own player/fullscreen controls in those cases.

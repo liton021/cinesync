@@ -91,8 +91,11 @@
     try {
       var style = document.getElementById(cinemaStyleId);
       if (style && style.parentNode) style.parentNode.removeChild(style);
-      var marked = document.querySelectorAll('video[data-cinesync-active="true"]');
-      for (var i = 0; i < marked.length; i++) marked[i].removeAttribute('data-cinesync-active');
+      var marked = document.querySelectorAll('[data-cinesync-active="true"], [data-cinesync-keep="true"]');
+      for (var i = 0; i < marked.length; i++) {
+        marked[i].removeAttribute('data-cinesync-active');
+        marked[i].removeAttribute('data-cinesync-keep');
+      }
     } catch (e) { log('cinema restore failed: ' + e); }
   }
 
@@ -116,20 +119,25 @@
         if (marked[i] !== el) marked[i].removeAttribute('data-cinesync-active');
       }
       el.setAttribute('data-cinesync-active', 'true');
+      // Keep the active video and its ancestor chain rendered; suppress unrelated
+      // page branches without marking the document itself as backgrounded.
+      var ancestor = el;
+      while (ancestor && ancestor !== document.documentElement) {
+        ancestor.setAttribute('data-cinesync-keep', 'true');
+        ancestor = ancestor.parentElement;
+      }
 
       if (!document.getElementById(cinemaStyleId)) {
         var style = document.createElement('style');
         style.id = cinemaStyleId;
-        // NOTE: We hide surrounding chrome via opacity:0 / pointer-events:none instead of visibility:hidden,
-        // so that YouTube's JS player engine does not consider the page hidden and pause the video.
+        // Hide page branches outside the active video ancestor chain. Avoid
+        // visibility:hidden/opacity on the page or video ancestors: video sites
+        // use visibility/intersection checks and can pause when hidden/obscured.
         style.textContent =
           'html,body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}' +
-          'body *{opacity:0!important;pointer-events:none!important;}' +
-          'video[data-cinesync-active="true"], video[data-cinesync-active="true"] * {' +
-            'opacity:1!important;visibility:visible!important;pointer-events:auto!important;' +
-          '}' +
+          'body *:not([data-cinesync-keep="true"]){display:none!important;visibility:hidden!important;}' +
           'video[data-cinesync-active="true"]{' +
-            'display:block!important;position:fixed!important;inset:0!important;' +
+            'display:block!important;visibility:visible!important;position:fixed!important;inset:0!important;' +
             'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;' +
             'margin:0!important;object-fit:contain!important;background:#000!important;z-index:2147483647!important;' +
           '}';

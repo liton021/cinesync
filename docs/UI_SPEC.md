@@ -72,7 +72,7 @@ Compose implementation.
 ### Video area & Cinema mode
 - Exactly 16:9, black background.
 - Hosts the room's `WebView`.
-- **Cinema mode**: automatically hides all surrounding webpage UI (YouTube headers, logos, titles, next-video popups) using `opacity:0` isolation, preventing YouTube's background detection from auto-stopping playback.
+- **Dual-WebView architecture**: the app maintains two independent browser engines (`playerWebView` for the room and `browserWebView` for searching). Navigating to the browser and back does not reset or reload the active movie session.
 - **All touch events are consumed** so accidental taps cannot trigger site controls.
 
 ### Controller

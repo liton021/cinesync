@@ -35,14 +35,18 @@ fun CinesyncApp() {
     val history by remember { settings.roomHistory }
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
-    val webView = remember {
+    // Keep the player WebView mounted in the Room across Browser navigation.
+    // Browser uses its own view so choosing a page never detaches the active player.
+    val playerWebView = remember {
+        PlayerWebView(context).apply { loadBlank() }
+    }
+    val browserWebView = remember {
         PlayerWebView(context).apply { loadBlank() }
     }
 
-
     val engine = remember {
         SyncEngine(
-            player = webView,
+            player = playerWebView,
             transport = LocalRoomTransport(),
             scope = scope,
         )
@@ -64,9 +68,9 @@ fun CinesyncApp() {
         screen = Screen.HOME
     }
 
+    // The Browser and player use separate WebViews. Cancelling browser browsing
+    // returns to the existing player session without replacing its URL/state.
     val returnToRoomFromBrowser = {
-        contentUrl = webView.currentUrl()
-            ?.takeIf { it.isNotBlank() && it != "about:blank" }
         screen = Screen.ROOM
     }
 
@@ -79,8 +83,8 @@ fun CinesyncApp() {
         }
     }
 
-    DisposableEffect(webView) {
-        webView.setAgentListener(object : AgentEventListener {
+    DisposableEffect(playerWebView, browserWebView) {
+        playerWebView.setAgentListener(object : AgentEventListener {
             override fun onPlayerState(state: PlayerState) = engine.setPlayerState(state)
             override fun onAgentReady(hooks: Int) = Unit
             override fun onAgentMissing(reason: String) = engine.setManualMode(true)
@@ -98,9 +102,21 @@ fun CinesyncApp() {
             )
             override fun onAgentLog(level: String, message: String) = Unit
         })
+        browserWebView.setAgentListener(object : AgentEventListener {
+            override fun onPlayerState(state: PlayerState) = Unit
+            override fun onAgentReady(hooks: Int) = Unit
+            override fun onAgentMissing(reason: String) = Unit
+            override fun onBuffering(stalled: Boolean) = Unit
+            override fun onPlaybackBlocked(reason: String) = Unit
+            override fun onCinemaStatus(enabled: Boolean, available: Boolean) = Unit
+            override fun onCinemaUnavailable(reason: String) = Unit
+            override fun onAgentLog(level: String, message: String) = Unit
+        })
         onDispose {
-            webView.setAgentListener(null)
-            webView.destroy()
+            playerWebView.setAgentListener(null)
+            browserWebView.setAgentListener(null)
+            playerWebView.destroy()
+            browserWebView.destroy()
         }
     }
 
@@ -170,7 +186,7 @@ fun CinesyncApp() {
             } else {
                 RoomScreen(
                     roomCode = room.code,
-                    webView = webView,
+                    webView = playerWebView,
                     playerState = uiState.localPlayer,
                     hasContent = contentUrl != null,
                     statusMessage = uiState.toast,
@@ -203,16 +219,13 @@ fun CinesyncApp() {
         }
 
         Screen.BROWSER -> BrowserScreen(
-            webView = webView,
+            webView = browserWebView,
             initialUrl = contentUrl.orEmpty(),
-            onBackToRoom = {
-                webView.send(PlayerCommand.SetCinemaMode(true))
-                returnToRoomFromBrowser()
-            },
+            onBackToRoom = returnToRoomFromBrowser,
             onOpenInPlayer = { url ->
                 contentUrl = url
-                if (url != webView.currentUrl()) engine.loadUrl(url)
-                webView.send(PlayerCommand.SetCinemaMode(true))
+                playerWebView.setCinemaMode(true)
+                engine.loadUrl(url)
                 screen = Screen.ROOM
             },
         )

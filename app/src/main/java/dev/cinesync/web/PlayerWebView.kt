@@ -150,6 +150,11 @@ class PlayerWebView @JvmOverloads constructor(
         webView.loadUrl("about:blank")
     }
 
+    fun setCinemaMode(enabled: Boolean) {
+        cinemaModeEnabled = enabled
+        webView.evaluateJavascript("window.__cinesync&&window.__cinesync.setCinemaMode($enabled);", null)
+    }
+
     fun reload() = webView.reload()
     fun canGoBack(): Boolean = webView.canGoBack()
     fun goBack(): Boolean = if (webView.canGoBack()) { webView.goBack(); true } else false

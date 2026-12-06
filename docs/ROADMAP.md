@@ -21,9 +21,10 @@
 - [x] Room: chat panel
 - [x] Browser screen sharing the room's WebView
 
-## v0.2.5 — YouTube auto-stop fix (current)
+## v0.2.6 — Dual-WebView session stability (current)
 
-- [x] Fixed YouTube 1-second auto-stop bug: YouTube's JavaScript player pauses playback when elements are hidden via `visibility:hidden`. Switched cinema mode CSS isolation to `opacity:0` + `pointer-events:none`, which hides surrounding webpage chrome while keeping the page active in the player's view.
+- [x] Dual-WebView architecture: dedicated `playerWebView` in the room and separate `browserWebView` in the browser screen. Returning to the room no longer destroys or resets the player session.
+- [x] Fixed YouTube background-pause / 1-second auto-stop by isolating the video ancestor chain without making the host document invisible.
 
 **Known gap:** the transport is still a local loopback, so two phones do not
 exchange messages yet. Everything on each phone works; the wire does not.
