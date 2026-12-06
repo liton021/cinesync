@@ -100,7 +100,11 @@ jobs:
             - Room create/join screens
             - Room, browser, and system Back navigation
             - Browser page Back, Forward, and Reload controls
+            - Cinema mode: hides surrounding page chrome when an accessible HTML5 video is found
+            - Direct play/pause commands; playback-blocked feedback
             - **Not yet:** cross-device sync (needs a relay backend; see docs/ROADMAP.md)
+
+            Cinema mode cannot control inaccessible cross-origin frames, DRM players, or sites that prevent page scripting. Use the site's own player/fullscreen controls in those cases.
           files: |
             out/*.apk
             out/SHA256SUMS.txt

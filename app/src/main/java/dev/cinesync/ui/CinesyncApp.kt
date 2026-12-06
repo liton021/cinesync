@@ -89,8 +89,13 @@ fun CinesyncApp() {
                 "This site's player blocked playback. Tap the player's play button once, then use Cinesync controls."
             )
             override fun onCinemaStatus(enabled: Boolean, available: Boolean) {
-                // Cinema mode active on WebView side.
+                if (enabled && !available) {
+                    engine.showMessage("Waiting for a video player on this page…")
+                }
             }
+            override fun onCinemaUnavailable(reason: String) = engine.showMessage(
+                "This page does not expose a video player to Cinesync. Use the site's own fullscreen button."
+            )
             override fun onAgentLog(level: String, message: String) = Unit
         })
         onDispose {

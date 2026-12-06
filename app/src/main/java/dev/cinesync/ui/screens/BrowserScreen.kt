@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.cinesync.ui.theme.*
+import dev.cinesync.sync.PlayerCommand
 import dev.cinesync.web.PlayerWebView
 import kotlinx.coroutines.delay
 
@@ -39,6 +40,10 @@ fun BrowserScreen(
     val isEditingUrl by rememberUpdatedState(editingUrl)
     var canGoBack by remember { mutableStateOf(webView.canGoBack()) }
     var canGoForward by remember { mutableStateOf(webView.canGoForward()) }
+
+    LaunchedEffect(webView) {
+        webView.send(PlayerCommand.SetCinemaMode(false))
+    }
 
     val quickLinks = listOf(
         "YouTube" to "https://m.youtube.com",

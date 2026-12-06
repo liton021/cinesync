@@ -29,6 +29,7 @@ interface AgentEventListener {
     fun onBuffering(stalled: Boolean)
     fun onPlaybackBlocked(reason: String)
     fun onCinemaStatus(enabled: Boolean, available: Boolean)
+    fun onCinemaUnavailable(reason: String)
     fun onAgentLog(level: String, message: String)
 }
 
@@ -45,6 +46,7 @@ class PlayerWebView @JvmOverloads constructor(
     private var listener: AgentEventListener? = null
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private var lastKnownUrl: String? = null
+    private var cinemaModeEnabled: Boolean = false
 
     init {
         addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -124,6 +126,10 @@ class PlayerWebView @JvmOverloads constructor(
         try {
             val script = context.assets.open("sync-agent.js").bufferedReader().use { it.readText() }
             webView.evaluateJavascript(script, null)
+            webView.evaluateJavascript(
+                "window.__cinesync&&window.__cinesync.setCinemaMode($cinemaModeEnabled);",
+                null,
+            )
         } catch (e: Exception) {
             listener?.onAgentLog("ERROR", "Agent injection failed: ${e.message}")
         }
@@ -160,7 +166,10 @@ class PlayerWebView @JvmOverloads constructor(
             is PlayerCommand.PauseAt -> "window.__cinesync&&window.__cinesync.pauseAt(${command.positionMs});"
             is PlayerCommand.SeekTo -> "window.__cinesync&&window.__cinesync.seekTo(${command.positionMs},${command.resumePlaying});"
             is PlayerCommand.SetRate -> "window.__cinesync&&window.__cinesync.setRate(${command.rate});"
-            is PlayerCommand.SetCinemaMode -> "window.__cinesync&&window.__cinesync.setCinemaMode(${command.enabled});"
+            is PlayerCommand.SetCinemaMode -> {
+                cinemaModeEnabled = command.enabled
+                "window.__cinesync&&window.__cinesync.setCinemaMode(${command.enabled});"
+            }
             PlayerCommand.GetState -> "window.__cinesync&&window.CinesyncBridge&&window.CinesyncBridge.onAgentEvent(JSON.stringify({type:'state',payload:JSON.parse(window.__cinesync.getState())}));"
         }
         post { webView.evaluateJavascript(js, null) }
@@ -194,6 +203,9 @@ class PlayerWebView @JvmOverloads constructor(
                         val available = p?.get("available")?.jsonPrimitive?.content == "true"
                         listener?.onCinemaStatus(enabled, available)
                     }
+                    "cinemaUnavailable" -> listener?.onCinemaUnavailable(
+                        p?.get("reason")?.jsonPrimitive?.content ?: "player_not_accessible"
+                    )
                     "state", "tick", "primary", "play", "pause", "seek", "rate" -> {
                         if (p != null) {
                             val state = PlayerState(
