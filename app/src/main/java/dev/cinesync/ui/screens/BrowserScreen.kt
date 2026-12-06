@@ -8,23 +8,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.cinesync.ui.theme.*
 import dev.cinesync.web.PlayerWebView
+import kotlinx.coroutines.delay
 
 /**
- * A real browser surface that shares the room's WebView instance, so whatever
- * the user opens here is what plays in the room.
+ * Browser navigation and app navigation are separate:
+ * - the top-left arrow returns to the room
+ * - Back/Forward below navigate the WebView's page history
+ * - Reload refreshes the current web page
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserScreen(
     webView: PlayerWebView,
@@ -33,6 +35,10 @@ fun BrowserScreen(
     onOpenInPlayer: (String) -> Unit,
 ) {
     var urlText by remember { mutableStateOf(initialUrl) }
+    var editingUrl by remember { mutableStateOf(false) }
+    val isEditingUrl by rememberUpdatedState(editingUrl)
+    var canGoBack by remember { mutableStateOf(webView.canGoBack()) }
+    var canGoForward by remember { mutableStateOf(webView.canGoForward()) }
 
     val quickLinks = listOf(
         "YouTube" to "https://m.youtube.com",
@@ -41,14 +47,25 @@ fun BrowserScreen(
         "Jellyfin demo" to "https://demo.jellyfin.org",
     )
 
+    // Keep the address bar and history buttons in sync with link navigation.
+    LaunchedEffect(webView) {
+        while (true) {
+            webView.currentUrl()?.let { current ->
+                if (!isEditingUrl && current != "about:blank") urlText = current
+            }
+            canGoBack = webView.canGoBack()
+            canGoForward = webView.canGoForward()
+            delay(300)
+        }
+    }
+
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
         Column(modifier = Modifier.fillMaxSize()) {
-
-            // ── Top bar ─────────────────────────────────────────────────────
+            // App navigation and address bar.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(56.dp)
                     .background(InkRaised),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -61,7 +78,10 @@ fun BrowserScreen(
                 }
                 OutlinedTextField(
                     value = urlText,
-                    onValueChange = { urlText = it },
+                    onValueChange = {
+                        urlText = it
+                        editingUrl = true
+                    },
                     placeholder = { Text("Paste a link", color = TextDisabled) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -73,49 +93,95 @@ fun BrowserScreen(
                         cursorColor = Violet,
                     ),
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 Button(
                     onClick = {
                         val target = urlText.trim()
                         if (target.isNotEmpty()) {
                             webView.load(target)
-                            urlText = target
+                            editingUrl = false
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Violet),
                     shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                     modifier = Modifier.padding(end = 8.dp),
                 ) {
                     Text("Go", color = Ink)
                 }
             }
 
-            // ── Quick links ─────────────────────────────────────────────────
+            // Web-page navigation controls: separate from the app's Back arrow.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Ink)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .height(48.dp)
+                    .background(InkRaised)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                quickLinks.forEach { (label, link) ->
-                    SuggestionChip(
-                        onClick = {
-                            urlText = link
-                            webView.load(link)
-                        },
-                        label = { Text(label, fontSize = 13.sp) },
-                        colors = SuggestionChipDefaults.suggestionChipColors(
-                            labelColor = TextSecondary,
-                            containerColor = InkCard,
-                        ),
-                        border = BorderStroke(1.dp, InkBorder),
+                IconButton(
+                    onClick = {
+                        if (webView.goBack()) editingUrl = false
+                    },
+                    enabled = canGoBack,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Previous web page",
+                        tint = if (canGoBack) TextPrimary else TextDisabled,
                     )
+                }
+                IconButton(
+                    onClick = {
+                        if (webView.goForward()) editingUrl = false
+                    },
+                    enabled = canGoForward,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Next web page",
+                        tint = if (canGoForward) TextPrimary else TextDisabled,
+                    )
+                }
+                IconButton(onClick = {
+                    webView.reload()
+                    editingUrl = false
+                }) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Reload page",
+                        tint = TextPrimary,
+                    )
+                }
+
+                Spacer(Modifier.width(4.dp))
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    quickLinks.forEach { (label, link) ->
+                        SuggestionChip(
+                            onClick = {
+                                urlText = link
+                                editingUrl = false
+                                webView.load(link)
+                            },
+                            label = { Text(label, fontSize = 12.sp) },
+                            colors = SuggestionChipDefaults.suggestionChipColors(
+                                labelColor = TextSecondary,
+                                containerColor = InkCard,
+                            ),
+                            border = BorderStroke(1.dp, InkBorder),
+                        )
+                    }
                 }
             }
 
-            // ── The shared WebView ─────────────────────────────────────────
+            // The same WebView instance is displayed in the room and browser.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -132,11 +198,12 @@ fun BrowserScreen(
                 )
             }
 
-            // ── Open in the player ─────────────────────────────────────────
             Button(
                 onClick = {
                     val current = webView.currentUrl() ?: urlText.trim()
-                    if (current.isNotBlank()) onOpenInPlayer(current)
+                    if (current.isNotBlank() && current != "about:blank") {
+                        onOpenInPlayer(current)
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()

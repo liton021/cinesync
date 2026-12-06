@@ -1,5 +1,6 @@
 package dev.cinesync.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,6 +54,29 @@ fun CinesyncApp() {
     var contentUrl by remember { mutableStateOf<String?>(null) }
     val chatMessages = remember { mutableStateListOf<ChatMessage>() }
     var messageCounter by remember { mutableLongStateOf(0L) }
+
+    val leaveRoom = {
+        engine.leave()
+        activeRoom = null
+        contentUrl = null
+        chatMessages.clear()
+        screen = Screen.HOME
+    }
+
+    val returnToRoomFromBrowser = {
+        contentUrl = webView.currentUrl()
+            ?.takeIf { it.isNotBlank() && it != "about:blank" }
+        screen = Screen.ROOM
+    }
+
+    BackHandler(enabled = screen != Screen.HOME) {
+        when (screen) {
+            Screen.BROWSER -> returnToRoomFromBrowser()
+            Screen.SETTINGS -> screen = Screen.HOME
+            Screen.ROOM -> leaveRoom()
+            Screen.HOME -> Unit
+        }
+    }
 
     DisposableEffect(webView) {
         webView.setAgentListener(object : AgentEventListener {
@@ -138,11 +162,7 @@ fun CinesyncApp() {
                     playerState = uiState.localPlayer,
                     hasContent = contentUrl != null,
                     chatMessages = chatMessages,
-                    onBack = {
-                        engine.leave()
-                        activeRoom = null
-                        screen = Screen.HOME
-                    },
+                    onBack = leaveRoom,
                     onOpenBrowser = { screen = Screen.BROWSER },
                     onTogglePlay = {
                         val state = uiState.localPlayer
@@ -172,10 +192,10 @@ fun CinesyncApp() {
         Screen.BROWSER -> BrowserScreen(
             webView = webView,
             initialUrl = contentUrl.orEmpty(),
-            onBackToRoom = { screen = Screen.ROOM },
+            onBackToRoom = returnToRoomFromBrowser,
             onOpenInPlayer = { url ->
                 contentUrl = url
-                engine.loadUrl(url)
+                if (url != webView.currentUrl()) engine.loadUrl(url)
                 screen = Screen.ROOM
             },
         )

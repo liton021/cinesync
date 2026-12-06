@@ -141,7 +141,10 @@ class PlayerWebView @JvmOverloads constructor(
     }
 
     fun reload() = webView.reload()
+    fun canGoBack(): Boolean = webView.canGoBack()
     fun goBack(): Boolean = if (webView.canGoBack()) { webView.goBack(); true } else false
+    fun canGoForward(): Boolean = webView.canGoForward()
+    fun goForward(): Boolean = if (webView.canGoForward()) { webView.goForward(); true } else false
     fun currentUrl(): String? = webView.url
     fun webView(): WebView = webView
 

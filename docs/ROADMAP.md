@@ -10,7 +10,7 @@
 - [x] Room create/join screens
 - [x] Release pipeline with downloadable APKs
 
-## v0.2.0 — The screen flow (current)
+## v0.2.0 — The screen flow
 
 - [x] Name on first launch
 - [x] Home: settings button (top-right), Create, Join
@@ -20,6 +20,13 @@
 - [x] Room: controller with -10s, play/pause, +10s and landscape zoom
 - [x] Room: chat panel
 - [x] Browser screen sharing the room's WebView
+
+## v0.2.2 — Navigation polish (current)
+
+- [x] Android Back: Browser -> Room -> Home; Settings -> Home
+- [x] Browser webpage Back, Forward and Reload controls
+- [x] Keep the address bar in sync when navigating web pages
+- [x] Return to the room without reloading the shared WebView
 
 **Known gap:** the transport is still a local loopback, so two phones do not
 exchange messages yet. Everything on each phone works; the wire does not.

@@ -91,14 +91,25 @@ Compose implementation.
 - Input field with a send button, 500-character cap.
 - Empty state: "Say something. Your partner sees it here."
 
+## Back navigation
+
+- Android system Back on **Settings** returns to Home.
+- Android system Back or the top-left app arrow in **Browser** returns to the
+  current room.
+- Android system Back or the top-left arrow in **Room** leaves the room and
+  returns to Home.
+- Web-page history is separate from app navigation. Browser Back and Forward
+  move through the WebView's visited pages without leaving the room browser.
+
 ## Browser
 
-Opened from the browser icon in the room top bar.
+Opened from the browser icon in the room top bar. The toolbar also includes
+separate webpage **Back**, **Forward**, and **Reload** controls.
 
 ```
 +-------------------------------------+
-|  <-  [ https://...           ] [Go] |   <- URL bar
-|  ( YouTube ) ( Internet Archive )... |   <- quick links
+|  <- room [ https://...       ] [Go] |   <- app back + URL bar
+|  <- page   -> page   reload   links  |   <- web history controls
 +-------------------------------------+
 |                                     |
 |           WEBVIEW                    |   <- same instance as the room
@@ -111,7 +122,9 @@ Opened from the browser icon in the room top bar.
 - Shares the room's `WebView` instance, so navigation state survives the trip.
 - Because the same view is hosted by two screens, it is detached from its
   previous parent when re-attached.
-- *Open in Player* loads the current URL into the room and returns to the room.
+- *Open in Player* returns to the room on the current page without reloading the shared WebView.
+- The URL field follows page navigation, but does not overwrite text while the
+  user is editing it.
 
 ## Settings (placeholder)
 

@@ -98,7 +98,9 @@ jobs:
             - In-app browser with the media-hook agent injection
             - Local player detection, play/pause/seek HUD
             - Room create/join screens
-            - **Not yet:** cross-device sync (needs a relay backend; see docs/ROADMAP.md v0.2.0)
+            - Room, browser, and system Back navigation
+            - Browser page Back, Forward, and Reload controls
+            - **Not yet:** cross-device sync (needs a relay backend; see docs/ROADMAP.md)
           files: |
             out/*.apk
             out/SHA256SUMS.txt
