@@ -257,10 +257,9 @@ fun RoomScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    AnimatedVisibility(
+                    SlideOverlay(
                         visible = showChrome,
-                        enter = fadeIn(tween(150)) + slideInVertically(tween(220)) { -it },
-                        exit = fadeOut(tween(200)) + slideOutVertically(tween(220)) { -it },
+                        fromTop = true,
                         modifier = Modifier.align(Alignment.TopCenter),
                     ) {
                         RoomTopBar(
@@ -281,10 +280,9 @@ fun RoomScreen(
                         )
                     }
 
-                    AnimatedVisibility(
+                    SlideOverlay(
                         visible = showChrome,
-                        enter = fadeIn(tween(150)) + slideInVertically(tween(220)) { it },
-                        exit = fadeOut(tween(200)) + slideOutVertically(tween(220)) { it },
+                        fromTop = false,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -312,10 +310,8 @@ fun RoomScreen(
                         }
                     }
 
-                    AnimatedVisibility(
+                    FadeOverlay(
                         visible = wideHintVisible && !showChrome && chromeAllowed,
-                        enter = fadeIn(tween(200)),
-                        exit = fadeOut(tween(300)),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 14.dp),
@@ -324,10 +320,8 @@ fun RoomScreen(
                     }
                 }
 
-                AnimatedVisibility(
+                FadeOverlay(
                     visible = showRail,
-                    enter = fadeIn(tween(150)),
-                    exit = fadeOut(tween(150)),
                     modifier = Modifier
                         .width(railWidth.dp)
                         .fillMaxHeight(),
@@ -652,6 +646,48 @@ private fun TouchBlocker(onTap: (() -> Unit)? = null) {
                 }
             },
     )
+}
+
+
+/**
+ * Overlay containers for the wide layout.
+ *
+ * Bare [AnimatedVisibility] inside the video [Box] resolves to the `RowScope`
+ * extension inherited from the surrounding [Row], which Kotlin then refuses.
+ * These wrappers give the call site a plain composable with no row receiver in
+ * scope.
+ */
+@Composable
+private fun SlideOverlay(
+    visible: Boolean,
+    fromTop: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(150)) + slideInVertically(tween(220)) { if (fromTop) -it else it },
+        exit = fadeOut(tween(200)) + slideOutVertically(tween(220)) { if (fromTop) -it else it },
+        modifier = modifier,
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun FadeOverlay(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(200)),
+        exit = fadeOut(tween(300)),
+        modifier = modifier,
+    ) {
+        content()
+    }
 }
 
 private const val WIDE_CHROME_LINGER_MS = 2_600L
