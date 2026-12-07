@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.liton.cinesync.data.AdBlockMode
@@ -100,6 +101,9 @@ fun CinesyncApp() {
     var roomOrientationLock by remember { mutableStateOf<Int?>(null) }
     var contentUrl by remember { mutableStateOf<String?>(null) }
     val chatMessages = remember { mutableStateListOf<ChatMessage>() }
+    // The chat draft outlives the panel, so hiding the landscape rail or
+    // visiting the browser does not discard a half-typed message.
+    var chatDraft by rememberSaveable { mutableStateOf("") }
     var messageCounter by remember { mutableLongStateOf(0L) }
 
     // The in-page agent reports on media events only; when a site's own player is
@@ -138,6 +142,7 @@ fun CinesyncApp() {
         activeRoom = null
         contentUrl = null
         chatMessages.clear()
+        chatDraft = ""
         screen = Screen.HOME
     }
 
@@ -287,6 +292,8 @@ fun CinesyncApp() {
                         val target = (state.positionMs + deltaMs).coerceAtLeast(0L)
                         engine.onLocalSeek(target, !state.paused)
                     },
+                    chatDraft = chatDraft,
+                    onChatDraftChange = { chatDraft = it },
                     onSendChat = { text ->
                         chatMessages.add(
                             ChatMessage(

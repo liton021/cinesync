@@ -10,7 +10,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,14 +31,16 @@ data class ChatMessage(
 @Composable
 fun ChatPanel(
     messages: List<ChatMessage>,
+    draft: String,
+    onDraftChange: (String) -> Unit,
     onSend: (String) -> Unit,
     modifier: Modifier = Modifier,
     partnerPresent: Boolean = false,
     shape: Shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
 ) {
-    // Saveable so hiding the chat rail in landscape does not throw away a
-    // half-typed message.
-    var draft by rememberSaveable { mutableStateOf("") }
+    // The draft is owned by the room, not by this panel: the panel leaves and
+    // re-enters composition whenever the landscape rail is toggled, and a
+    // half-typed message must survive that.
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size) {
@@ -106,7 +107,7 @@ fun ChatPanel(
         ) {
             OutlinedTextField(
                 value = draft,
-                onValueChange = { draft = it.take(500) },
+                onValueChange = { onDraftChange(it.take(500)) },
                 placeholder = { Text("Message", color = TextDisabled) },
                 modifier = Modifier.weight(1f),
                 maxLines = 4,
@@ -124,7 +125,7 @@ fun ChatPanel(
                     val text = draft.trim()
                     if (text.isNotEmpty()) {
                         onSend(text)
-                        draft = ""
+                        onDraftChange("")
                     }
                 },
                 enabled = draft.isNotBlank(),

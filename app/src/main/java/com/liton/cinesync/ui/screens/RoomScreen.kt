@@ -5,8 +5,10 @@ import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -85,6 +87,8 @@ fun RoomScreen(
     onOpenBrowser: () -> Unit,
     onTogglePlay: () -> Unit,
     onSeekBy: (Long) -> Unit,
+    chatDraft: String,
+    onChatDraftChange: (String) -> Unit,
     onSendChat: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -320,18 +324,22 @@ fun RoomScreen(
                     }
                 }
 
-                FadeOverlay(
+                AnimatedVisibility(
                     visible = showRail,
-                    modifier = Modifier
-                        .width(railWidth.dp)
-                        .fillMaxHeight(),
+                    enter = expandHorizontally(tween(180)) + fadeIn(tween(180)),
+                    exit = shrinkHorizontally(tween(180)) + fadeOut(tween(150)),
+                    modifier = Modifier.fillMaxHeight(),
                 ) {
                     ChatPanel(
                         messages = chatMessages,
+                        draft = chatDraft,
+                        onDraftChange = onChatDraftChange,
                         onSend = onSendChat,
                         partnerPresent = partnerPresent,
                         shape = RoundedCornerShape(topStart = 16.dp),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .width(railWidth.dp)
+                            .fillMaxHeight(),
                     )
                 }
             }
@@ -391,6 +399,8 @@ fun RoomScreen(
 
                 ChatPanel(
                     messages = chatMessages,
+                    draft = chatDraft,
+                    onDraftChange = onChatDraftChange,
                     onSend = onSendChat,
                     modifier = Modifier.weight(1f),
                     partnerPresent = partnerPresent,
