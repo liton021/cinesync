@@ -114,6 +114,8 @@ jobs:
             Install the same variant on both phones. New releases use the same signing key and install over an existing CineSync release.
 
             ### What changed
+            - Landscape room: full-height video, floating auto-hiding controls, chat side rail
+            - Page-initiated fullscreen works, and the screen stays awake during a movie
             - Frame-aware media detection and play/pause/seek for supported iframe players
             - Player progress indicator follows the detected media position
             - Firebase Realtime Database relay and chat history

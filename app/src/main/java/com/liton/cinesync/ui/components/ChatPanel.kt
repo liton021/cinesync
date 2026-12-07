@@ -10,9 +10,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.liton.cinesync.ui.theme.*
@@ -33,8 +35,11 @@ fun ChatPanel(
     onSend: (String) -> Unit,
     modifier: Modifier = Modifier,
     partnerPresent: Boolean = false,
+    shape: Shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
 ) {
-    var draft by remember { mutableStateOf("") }
+    // Saveable so hiding the chat rail in landscape does not throw away a
+    // half-typed message.
+    var draft by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size) {
@@ -44,7 +49,7 @@ fun ChatPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .clip(shape)
             .background(InkRaised),
     ) {
         Row(

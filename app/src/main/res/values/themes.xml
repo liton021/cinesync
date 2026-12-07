@@ -4,5 +4,7 @@
         <item name="android:statusBarColor">#0B0B0F</item>
         <item name="android:navigationBarColor">#0B0B0F</item>
         <item name="android:windowBackground">#0B0B0F</item>
+        <!-- Landscape video may use the area beside a camera cutout. -->
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 </resources>

@@ -14,9 +14,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.liton.cinesync.ui.ScreenShape
 import com.liton.cinesync.ui.theme.*
 import com.liton.cinesync.sync.PlayerCommand
 import com.liton.cinesync.web.PlayerWebView
@@ -40,6 +42,12 @@ fun BrowserScreen(
     val isEditingUrl by rememberUpdatedState(editingUrl)
     var canGoBack by remember { mutableStateOf(webView.canGoBack()) }
     var canGoForward by remember { mutableStateOf(webView.canGoForward()) }
+
+    // In a wide (landscape) window the two toolbars and the action button
+    // would eat most of the height, so they all shrink and the page keeps the
+    // room that matters.
+    val configuration = LocalConfiguration.current
+    val compact = ScreenShape.isWide(configuration.screenWidthDp, configuration.screenHeightDp)
 
     LaunchedEffect(webView) {
         webView.send(PlayerCommand.SetCinemaMode(false))
@@ -70,7 +78,7 @@ fun BrowserScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(if (compact) 48.dp else 56.dp)
                     .background(InkRaised),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -120,7 +128,7 @@ fun BrowserScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(if (compact) 40.dp else 48.dp)
                     .background(InkRaised)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -168,20 +176,24 @@ fun BrowserScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    quickLinks.forEach { (label, link) ->
-                        SuggestionChip(
-                            onClick = {
-                                urlText = link
-                                editingUrl = false
-                                webView.load(link)
-                            },
-                            label = { Text(label, fontSize = 12.sp) },
-                            colors = SuggestionChipDefaults.suggestionChipColors(
-                                labelColor = TextSecondary,
-                                containerColor = InkCard,
-                            ),
-                            border = BorderStroke(1.dp, InkBorder),
-                        )
+                    // Quick links are a convenience, and in a short landscape
+                    // window they cost more height than they are worth.
+                    if (!compact) {
+                        quickLinks.forEach { (label, link) ->
+                            SuggestionChip(
+                                onClick = {
+                                    urlText = link
+                                    editingUrl = false
+                                    webView.load(link)
+                                },
+                                label = { Text(label, fontSize = 12.sp) },
+                                colors = SuggestionChipDefaults.suggestionChipColors(
+                                    labelColor = TextSecondary,
+                                    containerColor = InkCard,
+                                ),
+                                border = BorderStroke(1.dp, InkBorder),
+                            )
+                        }
                     }
                 }
             }
@@ -212,8 +224,8 @@ fun BrowserScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(12.dp)
-                    .height(50.dp),
+                    .padding(if (compact) 8.dp else 12.dp)
+                    .height(if (compact) 44.dp else 50.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Violet),
             ) {

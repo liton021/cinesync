@@ -1,5 +1,7 @@
 package com.liton.cinesync.ui
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -32,9 +34,11 @@ private data class ActiveRoom(val code: String, val isHost: Boolean)
 
 @Composable
 fun CinesyncApp() {
-    val context = LocalContext.current.applicationContext
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val activity = context as? Activity
     val scope = rememberCoroutineScope()
-    val settings = remember { SettingsRepository(context) }
+    val settings = remember { SettingsRepository(appContext) }
 
     // loaded == false means DataStore has not answered yet.
     val profile by remember { settings.profile }
@@ -45,21 +49,21 @@ fun CinesyncApp() {
     // Keep the player WebView mounted in the Room across Browser navigation.
     // Browser uses its own view so choosing a page never detaches the active player.
     val playerWebView = remember {
-        PlayerWebView(context).apply { loadBlank() }
+        PlayerWebView(appContext).apply { loadBlank() }
     }
     val browserWebView = remember {
-        PlayerWebView(context).apply { loadBlank() }
+        PlayerWebView(appContext).apply { loadBlank() }
     }
 
     val displayName = profile.name.ifBlank { "Movie fan" }
 
     // The Firebase relay is used only when assets/firebase-config.json exists.
     // Without it the app keeps the honest single-device behaviour.
-    val relayConfigured = remember { FirebaseConfig.isConfigured(context) }
+    val relayConfigured = remember { FirebaseConfig.isConfigured(appContext) }
 
     val engine = remember(displayName, relayConfigured) {
         val transport: RoomTransport = if (relayConfigured) {
-            FirebaseRoomTransport(context) { displayName }
+            FirebaseRoomTransport(appContext) { displayName }
         } else {
             LocalRoomTransport()
         }
@@ -91,6 +95,9 @@ fun CinesyncApp() {
 
     var screen by remember { mutableStateOf(Screen.HOME) }
     var activeRoom by remember { mutableStateOf<ActiveRoom?>(null) }
+    // The room's zoom choice lives here so it survives a trip to the browser
+    // and is cleared when the room is left.
+    var roomOrientationLock by remember { mutableStateOf<Int?>(null) }
     var contentUrl by remember { mutableStateOf<String?>(null) }
     val chatMessages = remember { mutableStateListOf<ChatMessage>() }
     var messageCounter by remember { mutableLongStateOf(0L) }
@@ -122,6 +129,9 @@ fun CinesyncApp() {
     }
 
     val leaveRoom = {
+        roomOrientationLock = null
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
+        playerWebView.exitSiteFullscreen()
         engine.leave()
         playerWebView.setSiteVolumeMax(false)
         playerWebView.setCinemaMode(false)
@@ -263,6 +273,8 @@ fun CinesyncApp() {
                     partnerPresent = uiState.partnerPresent,
                     partnerName = uiState.partnerName,
                     relayReady = relayConfigured,
+                    orientationLock = roomOrientationLock,
+                    onOrientationLockChange = { roomOrientationLock = it },
                     onBack = leaveRoom,
                     onOpenBrowser = { screen = Screen.BROWSER },
                     onTogglePlay = {

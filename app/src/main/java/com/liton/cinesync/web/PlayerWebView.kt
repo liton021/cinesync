@@ -10,6 +10,8 @@ import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.view.View
+import android.webkit.WebChromeClient.CustomViewCallback
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -70,6 +72,14 @@ class PlayerWebView @JvmOverloads constructor(
     private var cinemaModeEnabled: Boolean = false
     private var forceSiteVolume: Boolean = false
     private var builtInBlocking: Boolean = false
+    private var siteCustomView: View? = null
+    private var siteCustomViewCallback: CustomViewCallback? = null
+
+    /**
+     * Reports the page's own fullscreen player (the site's fullscreen button).
+     * The host uses it to rotate, hide system bars, and stop blocking touches.
+     */
+    var onWebFullscreenChanged: ((Boolean) -> Unit)? = null
 
     init {
         addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -144,6 +154,7 @@ class PlayerWebView @JvmOverloads constructor(
                 detail: android.webkit.RenderProcessGoneDetail?,
             ): Boolean {
                 post {
+                    clearSiteFullscreen(informHost = true)
                     removeAllViews()
                     addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
                 }
@@ -153,6 +164,32 @@ class PlayerWebView @JvmOverloads constructor(
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                // Two fullscreen requests in a row: keep the first one.
+                if (siteCustomView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                siteCustomView = view
+                siteCustomViewCallback = callback
+                // INVISIBLE, not GONE: keeping the WebView measured means the
+                // page's viewport does not change, so its player never thinks
+                // it was hidden and paused.
+                webView.visibility = View.INVISIBLE
+                addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                onWebFullscreenChanged?.invoke(true)
+            }
+
+            override fun onHideCustomView() {
+                // The page hid itself; telling it again through the callback
+                // would loop back into this method.
+                clearSiteFullscreen(informHost = true, invokeCallback = false)
+            }
+
             override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
                 message?.let { listener?.onAgentLog(it.messageLevel().name, it.message()) }
                 return true
@@ -249,6 +286,34 @@ class PlayerWebView @JvmOverloads constructor(
         forceSiteVolume = enabled
         dispatchCommand("""{"command":"setForceAudible","enabled":$enabled}""", fallback =
             "window.__cinesync&&window.__cinesync.setForceAudible($enabled);")
+    }
+
+    /** True while the page is showing its own fullscreen player. */
+    fun isShowingSiteFullscreen(): Boolean = siteCustomView != null
+
+    /** Leaves the page's fullscreen player, e.g. from the system Back gesture. */
+    fun exitSiteFullscreen(): Boolean {
+        if (siteCustomView == null) return false
+        clearSiteFullscreen(informHost = true, invokeCallback = true)
+        return true
+    }
+
+    private fun clearSiteFullscreen(informHost: Boolean, invokeCallback: Boolean = false) {
+        val view = siteCustomView
+        val callback = siteCustomViewCallback
+        siteCustomView = null
+        siteCustomViewCallback = null
+        if (view != null) {
+            removeView(view)
+            webView.visibility = View.VISIBLE
+        }
+        if (invokeCallback) {
+            try {
+                callback?.onCustomViewHidden()
+            } catch (_: Exception) {
+            }
+        }
+        if (informHost && view != null) onWebFullscreenChanged?.invoke(false)
     }
 
     fun reload() = webView.reload()
@@ -426,6 +491,8 @@ class PlayerWebView @JvmOverloads constructor(
         (if (!state.paused) 20.0 else 0.0) + minOf(state.durationMs / 60_000.0, 120.0)
 
     fun destroy() {
+        clearSiteFullscreen(informHost = false)
+        onWebFullscreenChanged = null
         listener = null
         frameReplies.clear()
         frameStates.clear()

@@ -30,6 +30,20 @@ Built for exactly two people at a distance — not a social platform.
   zoom toggle that forces landscape.
 - A **chat** panel under the controller.
 
+Turn the phone sideways and the room rearranges itself instead of squeezing the
+portrait layout into a short window:
+
+- The system bars get out of the way and the video takes the full height.
+- The controller floats over the bottom of the picture on a translucent strip,
+  and it fades out a couple of seconds after playback starts. A deliberate tap
+  on the picture brings it back.
+- Chat becomes a side rail that you can hide from the top bar. A half-written
+  message survives the toggle.
+- If the site has its own fullscreen button, that works too: CineSync hands the
+  whole window to the page and system Back closes it.
+- The screen stays awake while you are in a room, and the layout also works in
+  split-screen or a floating window, not only on a rotated phone.
+
 **Browser** (from the browser icon) is a real browser with a URL bar, quick
 links, and an *Open in Player* button. It shares the room's WebView, so what
 you open here is what plays in the room.

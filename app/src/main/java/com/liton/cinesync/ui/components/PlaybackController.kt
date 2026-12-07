@@ -25,6 +25,9 @@ import com.liton.cinesync.ui.theme.*
  *
  * Contains: 10s back, play/pause, 10s forward and a zoom toggle that forces
  * landscape orientation.
+ *
+ * [containerColor] lets the landscape room float the controller over the video
+ * with a translucent background instead of a solid strip.
  */
 @Composable
 fun PlaybackController(
@@ -36,6 +39,7 @@ fun PlaybackController(
     onTogglePlay: () -> Unit,
     onToggleLandscape: () -> Unit,
     modifier: Modifier = Modifier,
+    containerColor: Color = Ink,
 ) {
     val progress = if (durationMs > 0L) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -46,7 +50,7 @@ fun PlaybackController(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Ink),
+            .background(containerColor),
     ) {
         Row(
             modifier = Modifier
@@ -75,7 +79,7 @@ fun PlaybackController(
             Spacer(Modifier.weight(1f))
             ControllerButton(
                 icon = Icons.Default.ScreenRotation,
-                contentDescription = "Zoom (landscape)",
+                contentDescription = if (landscape) "Leave landscape" else "Zoom (landscape)",
                 onClick = onToggleLandscape,
                 active = landscape,
             )

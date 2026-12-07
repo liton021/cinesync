@@ -79,9 +79,47 @@ Compose implementation.
 - **Back 10 seconds**
 - **Play / Pause** (the prominent, filled button in the middle)
 - **Forward 10 seconds**
-- **Zoom** — toggles `SCREEN_ORIENTATION_LANDSCAPE`; restoring returns the
-  device to `SCREEN_ORIENTATION_USER`.
-- A thin progress strip with elapsed and total time underneath.
+- **Zoom** — locks the room to landscape when it is upright, and to portrait
+  when it is already wide. Leaving the room always releases the lock, and the
+  lock survives a detour to the browser tab.
+- A thin progress strip showing playback position.
+
+### Landscape (two-pane) room
+
+The layout is chosen from the **window** size, not the rotation flag, so
+split-screen and freeform windows get the right shape too.
+
+```
++--------------------------------------------------+
+| <-        A B C D E F      copy  chat  web       |  floats over the video
++-----------------------------------+--------------+
+|                                   |  CHAT        |
+|                                   |  ...         |
+|            VIDEO                  |              |
+|                                   |              |
+|                                   |  [ message ] |
+|   back10   play/pause   fwd10 zoom|              |
++-----------------------------------+--------------+
+```
+
+- **System bars** are hidden while the room is wide; a swipe from an edge
+  brings them back temporarily.
+- **Video** fills the window height. The page keeps its own aspect ratio — the
+  picture is never stretched or cropped by the app.
+- **Controller** floats over the bottom edge on a translucent surface. It
+  slides away about 2.6 s after playback starts (and only while playing), then
+  a short "tap the picture for controls" hint appears once.
+- **Tap on the picture** toggles the overlay controls. Taps never reach the
+  site's own controls, exactly as in portrait.
+- **Chat** becomes a right-hand rail, roughly a third of the width, clamped to
+  260–380 dp. It is open by default on windows at least 480 dp wide, and closed
+  on narrower ones with a chat toggle in the top bar.
+- **Presence** — the portrait layout's presence strip collapses into a small
+  dot next to the room code.
+- **Site fullscreen** — if the page opens its own fullscreen view, the app
+  yields the entire window, keeps no chrome, and Android Back closes it before
+  it would leave the room.
+- **Screen stays awake** while the room is open.
 
 > The controller layout is provisional. More detail is expected from the
 > product owner.

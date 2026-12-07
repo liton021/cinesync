@@ -61,6 +61,20 @@ room reads and writes for testing only.
 - [ ] Verify iframe player controls and timeline on two physical phones.
 - [ ] Configure Firebase Authentication and restrictive RTDB rules before offering public room service.
 
+## v0.4.1 — Landscape that works (current)
+
+- [x] Two-pane landscape room: full-height video, floating controller, chat rail.
+- [x] Window-size layout decision with hysteresis, so split-screen and freeform
+      windows get the right shape without flipping when system bars hide.
+- [x] System bars hidden in landscape and restored on leave/resume.
+- [x] Chrome fades out during playback and a deliberate tap brings it back.
+- [x] Chat rail toggles from the top bar; a half-typed message survives the toggle.
+- [x] Page-initiated fullscreen (`onShowCustomView`) supported, Back closes it first.
+- [x] Screen stays awake inside a room; Zoom button locks/unlocks orientation.
+- [x] Compact browser toolbars in landscape; Home and name setup scroll.
+- [ ] Two-phone check of the landscape room (controller overlay, chat rail,
+      page fullscreen, rotation while playing).
+
 ## v0.5.0 — Comfortable
 
 - [ ] Voice chat (WebRTC audio)
