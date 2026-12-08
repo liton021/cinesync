@@ -63,7 +63,7 @@ Rules:
 | `PAUSE` | `{ "pos": 23456 }` | paused at `pos` |
 | `SEEK` | `{ "pos": 900000, "playing": true }` | jump to `pos`; resume if `playing` |
 | `RATE` | `{ "rate": 1.5, "pos": 40000 }` | playback speed changed |
-| `URL` | `{ "url": "https://…" }` | load this page on both devices |
+| `URL` | `{ "url": "https://…" }` | load this page on both devices; sets the room's current link |
 
 `pos` is **milliseconds**. Always.
 
@@ -74,7 +74,7 @@ Rules:
 | `HEARTBEAT` | `{ "pos": 120000, "playing": true, "rate": 1.0 }` | every 2 s while playing |
 | `BUFFERING` | `{ "stalled": true }` | partner is stalling |
 | `STATE_REQ` | `{}` | "send me your state" |
-| `STATE` | `{ "pos": …, "playing": …, "rate": …, "stalled": … }` | full state reply |
+| `STATE` | `{ "pos": …, "playing": …, "rate": …, "stalled": …, "url": … }` | full state reply; `url` is the link the replier is showing |
 | `AGENT_READY` | `{ "hooks": 1, "duration": 5400 }` | player detected on this device |
 | `AGENT_MISSING` | `{ "reason": "no_video" }` | could not find/hook a player |
 
@@ -95,7 +95,10 @@ Rules:
   person can pause; that's the point. But when two arrive within 250 ms, the
   host's wins.
 - `URL` from a guest: applied, and the host acknowledges with its own `URL`
-  message so both converge on the same value.
+  message so both converge on the same value. Re-sending the link already
+  showing must not reload the page.
+- `STATE` carries the room's current `url`. A phone that joins after the link
+  was picked receives it here, not from a replayed message history.
 - `STATE` from the host is ground truth for resync.
 
 ## 5. Drift correction

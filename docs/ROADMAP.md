@@ -50,7 +50,7 @@ room reads and writes for testing only.
 - [x] Poll the active WebView player state while a room is open.
 - [x] Verify no-auth live SSE delivery against the configured database.
 
-## v0.4.0 — Iframe player controls and public updates (current)
+## v0.4.0 — Iframe player controls and public updates
 
 - [x] Install the media agent at document start in supported HTTP(S) frames.
 - [x] Send play/pause/seek commands to the frame with the best detected media element.
@@ -61,7 +61,7 @@ room reads and writes for testing only.
 - [ ] Verify iframe player controls and timeline on two physical phones.
 - [ ] Configure Firebase Authentication and restrictive RTDB rules before offering public room service.
 
-## v0.4.1 — Landscape that works (current)
+## v0.4.1 — Landscape that works
 
 - [x] Two-pane landscape room: full-height video, floating controller, chat rail.
 - [x] Window-size layout decision with hysteresis, so split-screen and freeform
@@ -74,6 +74,17 @@ room reads and writes for testing only.
 - [x] Compact browser toolbars in landscape; Home and name setup scroll.
 - [ ] Two-phone check of the landscape room (controller overlay, chat rail,
       page fullscreen, rotation while playing).
+
+## v0.4.2 — Shared link sync (current)
+
+- [x] `SyncEngine` owns the room's current link, so a pick on one phone updates
+      the same state the other phone's UI reads (placeholder, state polling,
+      cinema and site volume all follow).
+- [x] A remote `URL` no longer reloads the page when it is already showing.
+- [x] `STATE` carries the link, so a phone that joins after the pick learns it.
+- [x] `HELLO` now pushes the answering peer's own state (link + position)
+      instead of only asking, so a late joiner is never left without the link.
+- [ ] Two-phone verification of link sync.
 
 ## v0.5.0 — Comfortable
 

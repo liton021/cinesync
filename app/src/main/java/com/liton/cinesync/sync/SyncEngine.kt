@@ -32,6 +32,13 @@ data class SyncUiState(
     val partnerName: String? = null,
     val manualMode: Boolean = false,
     val toast: String? = null,
+    /**
+     * The page both phones are meant to be showing. Set when either this
+     * device or the partner picks a link, so the UI's "no content yet"
+     * placeholder, state polling, and cinema treatment follow remote picks
+     * as well as local ones.
+     */
+    val contentUrl: String? = null,
 )
 
 /** A chat line that arrived from the partner. */
@@ -97,12 +104,15 @@ class SyncEngine(
     }
 
     private fun startRoom(code: String, role: RoomRole) {
+        // A fresh room starts with no shared page: anything loaded in a
+        // previous room was left behind when that room was left.
         _state.value = _state.value.copy(
             roomCode = code,
             roomRole = role,
             isConnected = true,
             connectionStatus = ConnectionStatus.CONNECTED,
             toast = null,
+            contentUrl = null,
         )
         eventJob?.cancel()
         eventJob = scope.launch {
@@ -122,8 +132,25 @@ class SyncEngine(
             _state.value = _state.value.copy(toast = "Please enter a valid web link")
             return
         }
-        player.load(cleaned)
+        applyContentUrl(cleaned, fromPartner = false)
         scope.launch { send(MessageType.URL, Payload(url = cleaned)) }
+    }
+
+    /**
+     * Records the room's shared page and puts the local player on it.
+     * Used for a locally picked link as well as one received from the
+     * partner or a late-join state reply, so [SyncUiState.contentUrl]
+     * always reflects what both phones should be showing.
+     */
+    private fun applyContentUrl(url: String, fromPartner: Boolean) {
+        val alreadyShowing = _state.value.contentUrl == url
+        _state.value = _state.value.copy(
+            contentUrl = url,
+            toast = if (fromPartner && !alreadyShowing) "Partner opened a new link" else _state.value.toast,
+        )
+        // A repeat of the page already showing must not reload it (that
+        // would restart a video both phones are already watching).
+        if (!alreadyShowing) player.load(url)
     }
 
     fun onLocalPlay(positionMs: Long) {
@@ -291,14 +318,27 @@ class SyncEngine(
         when (msg.type) {
             MessageType.HELLO -> {
                 _state.value = _state.value.copy(partnerName = p.name ?: "Partner", partnerPresent = true)
+                // Push our own state instead of asking for theirs: a phone that
+                // just joined needs the link and position we already have, and
+                // never gets a second chance to request them.
+                val local = _state.value.localPlayer
+                send(
+                    MessageType.STATE,
+                    Payload(
+                        pos = local.positionMs,
+                        playing = !local.paused,
+                        rate = local.rate,
+                        stalled = local.stalled,
+                        url = _state.value.contentUrl,
+                    ),
+                )
                 send(MessageType.STATE_REQ)
             }
             MessageType.BYE -> _state.value = _state.value.copy(partnerPresent = false)
             MessageType.URL -> {
                 val url = p.url?.take(4096) ?: return
                 if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
-                    player.load(url)
-                    _state.value = _state.value.copy(toast = "Partner opened a new link")
+                    applyContentUrl(url, fromPartner = true)
                 }
             }
             MessageType.PLAY, MessageType.PAUSE, MessageType.SEEK, MessageType.RATE -> {
@@ -346,9 +386,29 @@ class SyncEngine(
             }
             MessageType.STATE_REQ -> {
                 val local = _state.value.localPlayer
-                send(MessageType.STATE, Payload(pos = local.positionMs, playing = !local.paused, rate = local.rate, stalled = local.stalled))
+                send(
+                    MessageType.STATE,
+                    Payload(
+                        pos = local.positionMs,
+                        playing = !local.paused,
+                        rate = local.rate,
+                        stalled = local.stalled,
+                        // Carried so a phone that joins after the link was
+                        // picked learns what to show, not just where we are.
+                        url = _state.value.contentUrl,
+                    ),
+                )
             }
             MessageType.STATE -> {
+                // A phone joining later may have no page loaded yet; adopt the
+                // room's link before seeking, so both phones end up on one video.
+                val remoteUrl = p.url?.take(4096)
+                if (!remoteUrl.isNullOrBlank() && (
+                    remoteUrl.startsWith("https://", true) || remoteUrl.startsWith("http://", true)
+                    )
+                ) {
+                    applyContentUrl(remoteUrl, fromPartner = true)
+                }
                 val pos = p.pos ?: return
                 lastRoomPositionMs = pos
                 lastRoomTimestamp = msg.roomTs

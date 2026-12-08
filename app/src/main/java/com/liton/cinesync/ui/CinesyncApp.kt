@@ -99,7 +99,10 @@ fun CinesyncApp() {
     // The room's zoom choice lives here so it survives a trip to the browser
     // and is cleared when the room is left.
     var roomOrientationLock by remember { mutableStateOf<Int?>(null) }
-    var contentUrl by remember { mutableStateOf<String?>(null) }
+    // The room's current link is owned by SyncEngine so both a local pick and
+    // one received from the partner drive the same UI state. Local writes only.
+    var localContentUrl by remember { mutableStateOf<String?>(null) }
+    val contentUrl = uiState.contentUrl ?: localContentUrl
     val chatMessages = remember { mutableStateListOf<ChatMessage>() }
     // The chat draft outlives the panel, so hiding the landscape rail or
     // visiting the browser does not discard a half-typed message.
@@ -114,6 +117,16 @@ fun CinesyncApp() {
                 delay(1_500)
                 playerWebView.send(PlayerCommand.GetState)
             }
+        }
+    }
+
+    // A link adopted from the partner gets the same treatment as a locally
+    // picked one: cinema sizing and site volume, so both phones look and
+    // sound identical without the guest touching anything.
+    LaunchedEffect(screen, contentUrl) {
+        if (screen == Screen.ROOM && contentUrl != null) {
+            playerWebView.setSiteVolumeMax(true)
+            playerWebView.setCinemaMode(true)
         }
     }
 
@@ -140,7 +153,7 @@ fun CinesyncApp() {
         playerWebView.setSiteVolumeMax(false)
         playerWebView.setCinemaMode(false)
         activeRoom = null
-        contentUrl = null
+        localContentUrl = null
         chatMessages.clear()
         chatDraft = ""
         screen = Screen.HOME
@@ -218,7 +231,7 @@ fun CinesyncApp() {
                     engine.createRoom(code)
                     settings.recordRoom(code, wasHost = true)
                     activeRoom = ActiveRoom(code, isHost = true)
-                    contentUrl = null
+                    localContentUrl = null
                     screen = Screen.ROOM
                 }
             },
@@ -228,7 +241,7 @@ fun CinesyncApp() {
                         engine.joinRoom(code)
                         settings.recordRoom(code, wasHost = false)
                         activeRoom = ActiveRoom(code, isHost = false)
-                        contentUrl = null
+                        localContentUrl = null
                         screen = Screen.ROOM
                     }
                 }
@@ -241,7 +254,7 @@ fun CinesyncApp() {
                         engine.joinRoom(entry.code)
                     }
                     activeRoom = ActiveRoom(entry.code, entry.wasHost)
-                    contentUrl = null
+                    localContentUrl = null
                     screen = Screen.ROOM
                 }
             },
@@ -314,7 +327,7 @@ fun CinesyncApp() {
             initialUrl = contentUrl.orEmpty(),
             onBackToRoom = returnToRoomFromBrowser,
             onOpenInPlayer = { url ->
-                contentUrl = url
+                localContentUrl = url
                 playerWebView.setSiteVolumeMax(true)
                 playerWebView.setCinemaMode(true)
                 engine.loadUrl(url)
