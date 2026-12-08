@@ -39,14 +39,17 @@ class SyncEngineUrlTest {
         override val status: StateFlow<ConnectionStatus> = _status.asStateFlow()
         private val _partner = MutableStateFlow<PartnerInfo?>(null)
         override val partner: StateFlow<PartnerInfo?> = _partner.asStateFlow()
-        private val events = MutableSharedFlow<RoomEvent>(extraBufferCapacity = 32)
+        // Replay, not a plain buffer: the engine subscribes after create/join
+        // returns, and a message delivered in between must not be dropped.
+        private val events = MutableSharedFlow<RoomEvent>(replay = 64)
         override suspend fun openAsHost(code: String): Result<Unit> = Result.success(Unit)
         override suspend fun joinAsGuest(code: String, hostAddress: String): Result<Unit> = Result.success(Unit)
         override suspend fun send(message: SyncMessage) { sent += message }
         override fun events(): Flow<RoomEvent> = events.asSharedFlow()
         override fun close() { _status.value = ConnectionStatus.DISCONNECTED }
 
-        val sent = mutableListOf<SyncMessage>()
+        // Written from the engine's dispatcher, read from the test thread.
+        val sent = java.util.Collections.synchronizedList(mutableListOf<SyncMessage>())
         suspend fun deliver(message: SyncMessage) { events.emit(RoomEvent.Message(message)) }
     }
 
