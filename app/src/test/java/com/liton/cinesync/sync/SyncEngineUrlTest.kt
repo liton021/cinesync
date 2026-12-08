@@ -130,7 +130,7 @@ class SyncEngineUrlTest {
         eventually { rig.player.lastSeek() }
         assertEquals("https://late.example/v", rig.engine.state.value.contentUrl)
         assertEquals(listOf("https://late.example/v"), rig.player.loads)
-        assertEquals(60_000, rig.player.lastSeek()?.positionMs)
+        assertEquals(60_000L, rig.player.lastSeek()?.positionMs)
         assertTrue(rig.player.lastSeek()?.resumePlaying == true)
     }
 
