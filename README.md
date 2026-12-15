@@ -108,8 +108,9 @@ If that file is absent the app still builds and runs, but cross-device rooms are
 
 ## Current status
 
-`v0.4.4` keeps playback running through fullscreen changes and shows unread
-chat in landscape. Messages sent before `v0.4.3` may still appear on the left.
+`v0.4.5` keeps the site's playback area stable when returning to portrait and
+prevents delayed sync reports from undoing Play. Messages sent before `v0.4.3`
+may still appear on the left.
 Each [release](https://github.com/liton021/cinesync/releases/latest)
 has a standalone APK for ARM64, 32-bit ARM and x86_64.
 

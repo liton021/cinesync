@@ -102,6 +102,12 @@ room reads and writes for testing only.
 - [x] Let short stalls pass and resume after waiting for a partner's stream.
 - [x] Adjust bitrate limits to local buffer conditions on supported players.
 
+## v0.4.5 — Returning to portrait
+
+- [x] Keep the site's playback area stable across rotations and chat changes.
+- [x] Prevent stale paused heartbeats from undoing Play.
+- [x] Recover locally from repeated interruptions immediately after Play.
+
 ## v0.5.0 — Comfortable
 
 - [ ] Voice chat (WebRTC audio)

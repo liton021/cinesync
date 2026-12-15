@@ -140,6 +140,9 @@ Nudge details:
   A new playback control takes priority. Leaving or losing the partner ends
   the wait.
 - The window size, chat visibility and stream quality stay local to each phone.
+- If a playing page pauses on its own, that phone withholds its playback
+  samples until it resumes or a room control arrives. A paused heartbeat from
+  the other phone cannot reverse a Play command while it is in transit.
 
 ## 7. Reconnect
 

@@ -21,7 +21,9 @@ To run the phone UI tests on an Android 14 emulator and capture the
 `gh workflow run build.yml --ref <branch> -f preview=false -f phone=true`.
 The tests use local room data and a 720 × 1600 display. A bundled poster lets
 the tests check controls, scrubbing and chat. A second fixture generates a
-video track in the WebView to verify playback through rotation and Back.
+video track in the WebView. Two sync engines exchange messages through an
+in-memory relay while the test rotates the phone, presses Back and checks
+that Play recovers from repeated page interruptions.
 
 Download one standalone APK per phone from the run's artifacts. Choose
 `app-arm64-v8a-preview.apk` for most phones, `app-armeabi-v7a-preview.apk` for
@@ -34,8 +36,8 @@ Download one standalone APK per phone from the run's artifacts. Choose
 From the repository root:
 
 ```bash
-git tag -a v0.4.4 -m 'CineSync v0.4.4'
-git push origin v0.4.4
+git tag -a v0.4.5 -m 'CineSync v0.4.5'
+git push origin v0.4.5
 ```
 
 Use the tag matching `versionName` in `app/build.gradle.kts`. The Release
@@ -43,7 +45,7 @@ workflow tests the app, builds signed APKs, verifies the packages, versions and
 architectures, then publishes them with `SHA256SUMS.txt` on GitHub Releases.
 
 For installable signed APKs on a branch, run
-`gh workflow run release.yml --ref <branch> -f version=v0.4.4 -f publish=false`.
+`gh workflow run release.yml --ref <branch> -f version=v0.4.5 -f publish=false`.
 This stores each APK and the checksums as individual Actions artifacts. Pushing
 a version tag still publishes the release.
 

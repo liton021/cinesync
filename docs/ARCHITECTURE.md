@@ -187,12 +187,21 @@ User A taps play
 
 ## 4. Sequence: buffering
 
-Each phone keeps one mounted room WebView through layout changes. Its agent
-can lower the bitrate ceiling on compatible adaptive players when the local
-buffer runs low. The site's automatic selection can use the full range again
-after recovery. Quality choices stay local.
+Each phone keeps the room WebView mounted and gives it a fixed 16∶9 page
+viewport for the movie. The surrounding Android view scales and centers the
+picture on rotation. This keeps responsive pages from collapsing the player
+as the room returns to portrait. The browser uses the actual window size.
 
-A short wait for media data can accompany a viewport resize or bitrate change.
+If the page interrupts a recent Play or rotation, the agent can retry playback
+on the same media element up to three times within 3.5 seconds. A pause
+command, page interaction, visibility change or change of source cancels
+recovery. Retries are local and preserve the playback position.
+
+The agent can lower the bitrate ceiling on compatible adaptive players when
+the local buffer runs low. The site's automatic selection can use the full
+range again after recovery. Quality choices stay local.
+
+A short wait for media data can accompany a bitrate change.
 The other player waits only after consecutive stalled reports and resumes on
 recovery. See the [buffering contract](SYNC_PROTOCOL.md#6-buffering-contract).
 
