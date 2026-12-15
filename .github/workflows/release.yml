@@ -7,9 +7,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version tag (e.g. v0.1.0)'
+        description: 'Version tag matching the app version (e.g. v0.4.3)'
         required: true
-        default: 'v0.1.0'
 
 permissions:
   contents: write
@@ -17,6 +16,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.version || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -63,66 +64,50 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
-      - name: Assemble release APKs (per-ABI + universal)
+      - name: Assemble signed release APKs
         run: ./gradlew :app:assembleRelease --stacktrace --no-daemon
 
-      - name: Collect and rename APKs
+      - name: Verify and collect split APKs
         run: |
+          tools="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/34.0.0"
           mkdir -p out
-          find app/build/outputs/apk/release -name '*.apk' -exec cp {} out/ \;
-          cd out
-          echo "--- raw ---"
-          ls -1
-          for f in *.apk; do
-            case "$f" in
-              *arm64-v8a*)   mv "$f" cinesync-arm64-v8a.apk ;;
-              *armeabi-v7a*) mv "$f" cinesync-armeabi-v7a.apk ;;
-              *x86_64*)      mv "$f" cinesync-x86_64.apk ;;
-              *universal*)   mv "$f" cinesync-universal.apk ;;
-            esac
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            apk="app/build/outputs/apk/release/app-$abi-release.apk"
+            "$tools/apksigner" verify --print-certs "$apk"
+            info=$("$tools/aapt" dump badging "$apk" | sed -n '1p')
+            echo "$info"
+            [[ "$info" == "package: name='com.liton.cinesync' "* ]]
+            [[ "$info" == *"versionName='${RELEASE_TAG#v}'"* ]]
+            actual=$(unzip -Z1 "$apk" | awk -F/ '/^lib\// {print $2}' | sort -u)
+            test "$actual" = "$abi"
+            cp "$apk" "out/cinesync-$abi.apk"
           done
-          echo "--- renamed ---"
+          cd out
           ls -lh
           sha256sum *.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Resolve version
-        id: ver
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ github.event.inputs.version }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: CineSync ${{ steps.ver.outputs.tag }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: CineSync ${{ env.RELEASE_TAG }}
           body: |
-            ## CineSync ${{ steps.ver.outputs.tag }}
-
-            Synchronized watch-together for two on Android.
+            ## What's new
+            - A new mobile design with original cinema artwork, clearer controls and quick access to recent rooms.
+            - Share a room code from the player. Paste a video link to open it directly or browse a site first.
+            - Chat shows who sent each new message and keeps the composer within reach while you watch.
+            - Your new messages stay on the right when you rejoin a room, reopen CineSync or change your display name.
+            - Chat restores the last 50 messages, even after long stretches of playback. Messages from before this update may still appear on the left.
+            - Play, pause and 10-second skips keep the current movie position in sync across phones. Skipping while paused keeps both players paused.
 
             ### Download
-            - **Most phones** -> `cinesync-arm64-v8a.apk`
-            - **Older 32-bit ARM phones** -> `cinesync-armeabi-v7a.apk`
-            - **Emulators** -> `cinesync-x86_64.apk`
-            - **Universal** -> `cinesync-universal.apk`
+            - **Most Android phones** — `cinesync-arm64-v8a.apk`
+            - **Older 32-bit ARM phones** — `cinesync-armeabi-v7a.apk`
+            - **x86_64 devices and emulators** — `cinesync-x86_64.apk`
 
-            Install the same variant on both phones. New releases use the same signing key and install over an existing CineSync release.
-
-            ### What changed
-            - Landscape room: full-height video, floating auto-hiding controls, chat side rail
-            - Page-initiated fullscreen works, and the screen stays awake during a movie
-            - Frame-aware media detection and play/pause/seek for supported iframe players
-            - Player progress indicator follows the detected media position
-            - Firebase Realtime Database relay and chat history
-            - Built-in and DNS ad-blocking modes
-            - In-app public-release update check (Android installer confirmation required)
-
-            Some sites use inaccessible or DRM-controlled players and may still require their own controls.
+            Install the matching APK on each phone. This release updates your existing stable CineSync app. CineSync Preview is a separate install.
           files: |
             out/*.apk
             out/SHA256SUMS.txt
