@@ -350,7 +350,7 @@ class SyncEngine(
         )
     }
 
-    private suspend fun handleEvent(event: RoomEvent) {
+    private fun CoroutineScope.handleEvent(event: RoomEvent) {
         when (event) {
             is RoomEvent.Message -> handleMessage(event.message)
             is RoomEvent.PartnerPresence -> _state.value = _state.value.copy(partnerPresent = event.present)
@@ -362,7 +362,9 @@ class SyncEngine(
         }
     }
 
-    private suspend fun handleMessage(msg: SyncMessage) {
+    // A relay POST can take longer than the next button press. Launch replies
+    // as children of the room collector so it can keep applying controls.
+    private fun CoroutineScope.handleMessage(msg: SyncMessage) {
         if (msg.from == participantId || msg.id in seenIds) return
         seenIds.add(msg.id)
         while (seenIds.size > 256) seenIds.remove(seenIds.first())
@@ -372,7 +374,9 @@ class SyncEngine(
             MessageType.HELLO -> {
                 _state.value = _state.value.copy(partnerName = p.name ?: "Partner", partnerPresent = true)
                 // A new arrival has no playback position to send back yet.
-                if (_state.value.contentUrl == null) send(MessageType.STATE_REQ) else sendState()
+                launch {
+                    if (_state.value.contentUrl == null) send(MessageType.STATE_REQ) else sendState()
+                }
             }
             MessageType.BYE -> _state.value = _state.value.copy(partnerPresent = false)
             MessageType.URL -> {
@@ -420,7 +424,7 @@ class SyncEngine(
                 lastPlaying = p.playing ?: false
                 if (p.rate != null) lastRate = p.rate
             }
-            MessageType.STATE_REQ -> sendState()
+            MessageType.STATE_REQ -> launch { sendState() }
             MessageType.STATE -> {
                 if (_state.value.roomRole == RoomRole.Host && _state.value.contentUrl != null) return
                 // A phone joining later may have no page loaded yet; adopt the
@@ -443,8 +447,9 @@ class SyncEngine(
             }
             MessageType.CLOCK_REQ -> {
                 val t1 = now()
-                val t2 = now()
-                send(MessageType.CLOCK_REP, Payload(t0 = p.t0, t1 = t1, t2 = t2), id = msg.id)
+                launch {
+                    send(MessageType.CLOCK_REP, Payload(t0 = p.t0, t1 = t1, t2 = now()), id = msg.id)
+                }
             }
             MessageType.CLOCK_REP -> {
                 val t3 = now()

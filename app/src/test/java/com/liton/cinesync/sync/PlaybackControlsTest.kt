@@ -28,6 +28,7 @@ class PlaybackControlsTest {
 
         lateinit var peer: Phone
         var latencyMs = 0L
+        var clockReplyDelayMs = 0L
         private val inbox = MutableSharedFlow<RoomEvent>(extraBufferCapacity = 32)
         override val status = MutableStateFlow(ConnectionStatus.CONNECTED)
         override val partner = MutableStateFlow<PartnerInfo?>(null)
@@ -35,6 +36,7 @@ class PlaybackControlsTest {
         override suspend fun openAsHost(code: String) = Result.success(Unit)
         override suspend fun joinAsGuest(code: String, hostAddress: String) = Result.success(Unit)
         override suspend fun send(message: SyncMessage) {
+            if (message.type == MessageType.CLOCK_REP) delay(clockReplyDelayMs)
             delay(latencyMs)
             peer.inbox.emit(RoomEvent.Message(message))
         }
@@ -110,6 +112,7 @@ class PlaybackControlsTest {
         room.host.engine.setPlayerState(room.playing)
         runCurrent()
         room.host.latencyMs = 100
+        room.host.clockReplyDelayMs = 500
         room.guest.engine.joinRoom("ABCDEF")
         advanceTimeBy(150)
         assertEquals(PlayerCommand.SeekTo(120_000L, true), room.guest.commands.last())
@@ -122,7 +125,7 @@ class PlaybackControlsTest {
         room.guest.engine.setPlayerState(room.playing)
         room.guest.engine.seekBy(10_000L)
         runCurrent()
-        assertEquals(PlayerCommand.SeekTo(130_000L, true), room.host.commands.single())
+        assertEquals(listOf(PlayerCommand.SeekTo(130_000L, true)), room.host.commands)
     }
 
     @Test
