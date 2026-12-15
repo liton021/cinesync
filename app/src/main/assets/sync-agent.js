@@ -26,7 +26,7 @@
   var cinemaAvailable = false;
   var cinemaWatchdog = null;
   var cinemaStyleId = 'cinesync-video-focus-style-v1';
-  var resizePlayback = null;
+  var playbackGuard = null;
   var qualityHold = null;
   var qualityGraceUntil = 0;
 
@@ -75,28 +75,47 @@
     return best;
   }
 
-  // Some pages pause their own video in a resize handler. Remember only an
-  // active room video, before the page handles the event. Never seek, reload
-  // or publish a room control to repair that local interruption.
-  function rememberPlayback() {
-    var el = primary;
-    if (!cinemaModeEnabled || !el || !el.isConnected || document.hidden) return;
-    qualityGraceUntil = Date.now() + 2000;
-    if (el.paused || el.ended || el.seeking || el.error) return;
-    resizePlayback = { el: el, src: el.currentSrc, until: Date.now() + 1200 };
+  // A responsive player may pause more than once as its layout settles, even
+  // just after a Play command. Keep the original media and position throughout.
+  function cancelRecovery() {
+    if (playbackGuard) clearTimeout(playbackGuard.timer);
+    playbackGuard = null;
   }
 
-  function recoverResizePause(el) {
-    var before = resizePlayback;
-    if (!before || before.el !== el) return;
-    resizePlayback = null;
-    if (!cinemaModeEnabled || document.hidden || el !== primary || !el.isConnected ||
-        !el.paused || el.ended || el.error || el.seeking || el.currentSrc !== before.src ||
-        Date.now() > before.until) return;
-    try {
-      var resumed = el.play();
-      if (resumed && resumed.catch) resumed.catch(function () {});
-    } catch (e) {}
+  function guardPlayback(el) {
+    cancelRecovery();
+    if (!cinemaModeEnabled || !el || !el.isConnected || document.hidden || el.error) return;
+    playbackGuard = {
+      el: el, src: el.currentSrc, stream: el.srcObject, until: Date.now() + 3500,
+      attempts: 0, timer: null
+    };
+  }
+
+  function rememberPlayback() {
+    var el = primary;
+    if (!el || el.paused || el.ended || el.seeking) return;
+    qualityGraceUntil = Date.now() + 2000;
+    guardPlayback(el);
+  }
+
+  function recoverInterruption(el) {
+    var guard = playbackGuard;
+    if (!guard || guard.el !== el || guard.timer !== null) return;
+    function canResume() {
+      return guard === playbackGuard && cinemaModeEnabled && !document.hidden &&
+        el === primary && el.isConnected && el.paused && !el.ended && !el.error &&
+        el.currentSrc === guard.src && el.srcObject === guard.stream && Date.now() <= guard.until;
+    }
+    var delays = [120, 350, 800];
+    if (!canResume() || guard.attempts >= delays.length) return;
+    guard.timer = setTimeout(function () {
+      guard.timer = null;
+      if (!canResume()) return;
+      try {
+        var resumed = el.play();
+        if (resumed && resumed.catch) resumed.catch(function () {});
+      } catch (e) {}
+    }, delays[guard.attempts++]);
   }
 
   window.addEventListener('orientationchange', rememberPlayback, true);
@@ -104,7 +123,7 @@
   document.addEventListener('fullscreenchange', rememberPlayback, true);
   // Leave direct interaction with a site's fullscreen controls alone.
   ['visibilitychange', 'pointerdown', 'keydown'].forEach(function (event) {
-    document.addEventListener(event, function () { resizePlayback = null; }, true);
+    document.addEventListener(event, cancelRecovery, true);
   });
 
   // Use only the current buffered range. Bytes after a seek gap cannot help
@@ -221,10 +240,14 @@
       }
     }
 
-    el.addEventListener('pause', function () { recoverResizePause(el); }, true);
+    el.addEventListener('pause', function () { recoverInterruption(el); }, true);
+    ['ended', 'emptied', 'error'].forEach(function (event) {
+      el.addEventListener(event, function () {
+        if (playbackGuard && playbackGuard.el === el) cancelRecovery();
+      }, true);
+    });
     el.addEventListener('seeking', function () {
       if (primary === el) {
-        resizePlayback = null;
         qualityGraceUntil = Date.now() + 3000;
       }
     }, true);
@@ -295,11 +318,12 @@
         // use visibility/intersection checks and can pause when hidden/obscured.
         style.textContent =
           'html,body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}' +
-          'body *:not([data-cinesync-keep="true"]){display:none!important;visibility:hidden!important;}' +
+          '[data-cinesync-keep="true"]:not(video){visibility:visible!important;transform:none!important;contain:none!important;clip-path:none!important;}' +
+          '[data-cinesync-keep="true"] > :not([data-cinesync-keep="true"]){opacity:0!important;pointer-events:none!important;}' +
           'video[data-cinesync-active="true"]{' +
             'display:block!important;visibility:visible!important;position:fixed!important;inset:0!important;' +
             'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;' +
-            'margin:0!important;object-fit:contain!important;background:#000!important;z-index:2147483647!important;' +
+            'margin:0!important;object-fit:contain!important;object-position:center!important;background:#000!important;z-index:2147483647!important;' +
           '}';
         (document.head || document.documentElement).appendChild(style);
       }
@@ -345,6 +369,7 @@
       pos: Math.round((el.currentTime || 0) * 1000),
       dur: Math.round((el.duration && isFinite(el.duration) ? el.duration : 0) * 1000),
       paused: !!el.paused,
+      pictureAspect: cinemaAvailable && el.videoHeight ? el.videoWidth / el.videoHeight : 0,
       rate: el.playbackRate || 1.0,
       stalled: !el.paused && !el.ended && !el.seeking && el.readyState < 3,
       hooks: hooked.length,
@@ -373,6 +398,7 @@
 
   var api = {
     getState: function () { return JSON.stringify(snapshot() || {}); },
+    rememberPlayback: rememberPlayback,
 
     setForceAudible: function (enabled) {
       forceAudible = !!enabled;
@@ -384,7 +410,7 @@
     setCinemaMode: function (enabled) {
       cinemaModeEnabled = !!enabled;
       if (!cinemaModeEnabled) {
-        resizePlayback = null;
+        cancelRecovery();
         adaptQuality(null);
       }
       if (cinemaWatchdog) clearTimeout(cinemaWatchdog);
@@ -399,8 +425,8 @@
     },
 
     play: function () {
-      resizePlayback = null;
       withMedia(function (el) {
+        guardPlayback(el);
         ensureAudible(el);
         var p = el.play();
         if (p && p.catch) p.catch(function (e) {
@@ -410,7 +436,7 @@
     },
 
     pause: function () {
-      resizePlayback = null;
+      cancelRecovery();
       withMedia(function (el) {
         el.pause();
         report('state', true);
@@ -418,8 +444,8 @@
     },
 
     playAt: function (ms) {
-      resizePlayback = null;
       withMedia(function (el) {
+        guardPlayback(el);
         ensureAudible(el);
         var t = Math.max(0, ms / 1000);
         if (Math.abs(el.currentTime - t) > 1.5) el.currentTime = t;
@@ -431,7 +457,7 @@
     },
 
     pauseAt: function (ms) {
-      resizePlayback = null;
+      cancelRecovery();
       withMedia(function (el) {
         el.pause();
         var t = Math.max(0, ms / 1000);
@@ -440,11 +466,12 @@
     },
 
     seekTo: function (ms, resume) {
-      resizePlayback = null;
+      cancelRecovery();
       withMedia(function (el) {
         if (!resume && !el.paused) el.pause();
         el.currentTime = Math.max(0, ms / 1000);
         if (resume) {
+          guardPlayback(el);
           ensureAudible(el);
           var p = el.play();
           if (p && p.catch) p.catch(function () {});
@@ -478,6 +505,7 @@
         case 'seekTo': api.seekTo(message.positionMs, !!message.resumePlaying); break;
         case 'setRate': api.setRate(message.rate); break;
         case 'setCinemaMode': api.setCinemaMode(!!message.enabled); break;
+        case 'rememberPlayback': rememberPlayback(); break;
         case 'setForceAudible': api.setForceAudible(!!message.enabled); break;
         case 'getState': report('state', true); break;
       }

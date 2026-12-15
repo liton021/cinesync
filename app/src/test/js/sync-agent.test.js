@@ -11,6 +11,19 @@ const agent = fs.readFileSync(path.join(__dirname, '../../main/assets/sync-agent
 function page() {
   let now = 0;
   let scan;
+  const timers = new Map();
+  function setTimeout(fn, delay) {
+    timers.set(fn, now + delay);
+    return fn;
+  }
+  function advance(elapsed) {
+    now += elapsed;
+    for (const [fn, due] of timers) {
+      if (due > now) continue;
+      timers.delete(fn);
+      fn();
+    }
+  }
   const video = Object.assign(new EventTarget(), {
     tagName: 'VIDEO', currentTime: 32, duration: 180, isConnected: true, paused: false,
     readyState: 4, currentSrc: 'blob:movie', buffered: { length: 1, start: () => 30, end: () => 48 },
@@ -23,8 +36,8 @@ function page() {
   });
   const window = new EventTarget();
   vm.runInNewContext(agent, {
-    window, document, Date: { now: () => now }, setTimeout() {}, clearTimeout() {},
-    setInterval(fn) { scan = fn; },
+    window, document, Date: { now: () => now }, setTimeout, clearTimeout(fn) { timers.delete(fn); },
+    setInterval(fn) { scan = fn; }, clearInterval() {},
   });
   const api = window.__cinesync;
   api.setCinemaMode(true);
@@ -33,18 +46,20 @@ function page() {
     video.buffered.end = () => video.currentTime + ahead;
     scan();
   };
-  return { video, window, api, sample };
+  return { video, window, document, api, sample, advance };
 }
 
 test('a site resize pause is repaired locally, explicit controls and the end of the movie win', () => {
-  const { video, window, api } = page();
+  const { video, window, api, advance } = page();
   const rotate = () => window.dispatchEvent(new Event('resize'));
   rotate();
   video.pause();
+  advance(200);
   assert.equal(video.paused, false);
   assert.equal(video.currentTime, 32);
   rotate();
   api.pauseAt(38000);
+  advance(1000);
   assert.equal(video.paused, true);
   rotate();
   assert.equal(video.paused, true);
@@ -52,7 +67,43 @@ test('a site resize pause is repaired locally, explicit controls and the end of 
   rotate();
   video.ended = true;
   video.pause();
+  advance(1000);
   assert.equal(video.paused, true);
+});
+
+test('a fresh Play survives repeated interruptions with a bounded retry budget', () => {
+  const { video, api, advance } = page();
+  api.pause();
+  api.play();
+  for (const delay of [200, 400, 900]) {
+    video.pause();
+    advance(delay);
+    assert.equal(video.paused, false);
+  }
+  video.pause();
+  advance(1200);
+  assert.equal(video.paused, true);
+  assert.equal(video.currentTime, 32);
+});
+
+test('queued recovery respects pause, input, visibility, source and navigation changes', () => {
+  for (const cancel of [
+    ({ api }) => api.pause(),
+    ({ api }) => api.pauseAt(20000),
+    ({ api }) => api.seekTo(21000, false),
+    ({ api }) => api.setCinemaMode(false),
+    ({ document }) => document.dispatchEvent(new Event('pointerdown')),
+    ({ document }) => { document.hidden = true; },
+    ({ video }) => { video.currentSrc = 'blob:different'; },
+    ({ video }) => { video.isConnected = false; },
+  ]) {
+    const fixture = page();
+    fixture.api.rememberPlayback();
+    fixture.video.pause();
+    cancel(fixture);
+    fixture.advance(1500);
+    assert.equal(fixture.video.paused, true, cancel.toString());
+  }
 });
 
 test('low decoder readiness while paused or seeking is not a room stall', () => {

@@ -44,7 +44,7 @@ fun CinesyncApp() {
     // Keep the player WebView mounted in the Room across Browser navigation.
     // Browser uses its own view so choosing a page never detaches the active player.
     val playerWebView = remember {
-        PlayerWebView(appContext).apply { loadBlank() }
+        PlayerWebView(context).apply { loadBlank() }
     }
     val browserWebView = remember {
         PlayerWebView(appContext).apply { loadBlank() }

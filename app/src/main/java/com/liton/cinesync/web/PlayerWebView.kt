@@ -10,6 +10,7 @@ import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.view.Gravity
 import android.view.View
 import android.webkit.WebChromeClient.CustomViewCallback
 import android.webkit.WebView
@@ -55,6 +56,7 @@ class PlayerWebView @JvmOverloads constructor(
 
     private data class FrameState(
         val state: PlayerState,
+        val pictureAspect: Float,
         val score: Double,
         val isMainFrame: Boolean,
         val reportedAtMs: Long,
@@ -70,6 +72,7 @@ class PlayerWebView @JvmOverloads constructor(
     private var documentStartScript: ScriptHandler? = null
     private var lastKnownUrl: String? = null
     private var cinemaModeEnabled: Boolean = false
+    private var pictureAspect = 0f
     private var forceSiteVolume: Boolean = false
     private var builtInBlocking: Boolean = false
     private var siteCustomView: View? = null
@@ -115,6 +118,7 @@ class PlayerWebView @JvmOverloads constructor(
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                updatePictureAspect(0f)
                 if (url != null) lastKnownUrl = url
                 if (frameMessagingEnabled) {
                     frameReplies.clear()
@@ -274,9 +278,63 @@ class PlayerWebView @JvmOverloads constructor(
     }
 
     fun setCinemaMode(enabled: Boolean) {
-        cinemaModeEnabled = enabled
+        setCinemaViewport(enabled)
         dispatchCommand("""{"command":"setCinemaMode","enabled":$enabled}""", fallback =
             "window.__cinesync&&window.__cinesync.setCinemaMode($enabled);")
+    }
+
+    /**
+     * Keep the page in a single landscape viewport for the movie. Responsive
+     * sites can replace or collapse their player when the viewport shrinks,
+     * and some will keep rejecting Play even once the rotation has finished.
+     * Only the outer Android container follows the available space.
+     */
+    private fun setCinemaViewport(enabled: Boolean) {
+        if (cinemaModeEnabled == enabled) return
+        cinemaModeEnabled = enabled
+        pictureAspect = 0f
+        webView.layoutParams = if (enabled) {
+            val metrics = resources.displayMetrics
+            val width = maxOf(metrics.widthPixels, metrics.heightPixels)
+            LayoutParams(width, width * 9 / 16, Gravity.CENTER)
+        } else {
+            webView.scaleX = 1f
+            webView.scaleY = 1f
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        fitPicture()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (cinemaModeEnabled && minOf(w, h, oldw, oldh) > 0) {
+            dispatchCommand("""{"command":"rememberPlayback"}""", fallback =
+                "window.__cinesync&&window.__cinesync.rememberPlayback();")
+        }
+    }
+
+    private fun updatePictureAspect(aspect: Float) {
+        if (pictureAspect == aspect) return
+        pictureAspect = aspect
+        fitPicture()
+    }
+
+    private fun fitPicture() {
+        if (!cinemaModeEnabled || width <= 0 || height <= 0 || webView.width <= 0 || webView.height <= 0) return
+        val pageWidth = webView.width.toFloat()
+        val pageHeight = webView.height.toFloat()
+        // The agent reports an aspect only for a centered, contain-fitted
+        // video. Fit the picture without including the site's black bars.
+        val aspect = pictureAspect.takeIf { it > 0f } ?: (pageWidth / pageHeight)
+        val pictureWidth = minOf(pageWidth, pageHeight * aspect)
+        val pictureHeight = minOf(pageHeight, pageWidth / aspect)
+        val scale = minOf(width / pictureWidth, height / pictureHeight)
+        webView.scaleX = scale
+        webView.scaleY = scale
     }
 
     /** Sets HTML media volume/mute state, without changing Android system volume. */
@@ -320,8 +378,10 @@ class PlayerWebView @JvmOverloads constructor(
     fun webView(): WebView = webView
 
     override fun send(command: PlayerCommand) {
-        if (command is PlayerCommand.SetCinemaMode) cinemaModeEnabled = command.enabled
-        post { dispatchPlayerCommand(command) }
+        post {
+            if (command is PlayerCommand.SetCinemaMode) setCinemaViewport(command.enabled)
+            dispatchPlayerCommand(command)
+        }
     }
 
     private fun dispatchPlayerCommand(command: PlayerCommand) {
@@ -447,6 +507,8 @@ class PlayerWebView @JvmOverloads constructor(
                         if (playerState.hooked) {
                             frameStates[frameId] = FrameState(
                                 state = playerState,
+                                pictureAspect = payload["pictureAspect"]?.jsonPrimitive?.doubleOrNull
+                                    ?.takeIf { it in 0.2..5.0 }?.toFloat() ?: 0f,
                                 score = payload["score"]?.jsonPrimitive?.doubleOrNull ?: fallbackScore(playerState),
                                 isMainFrame = isMainFrame,
                                 reportedAtMs = System.currentTimeMillis(),
@@ -475,10 +537,12 @@ class PlayerWebView @JvmOverloads constructor(
             )
         if (best == null) {
             selectedFrameId = null
+            updatePictureAspect(0f)
             listener?.onPlayerState(PlayerState())
             return
         }
         selectedFrameId = best.key
+        updatePictureAspect(if (best.value.isMainFrame) best.value.pictureAspect else 0f)
         listener?.onPlayerState(best.value.state)
     }
 

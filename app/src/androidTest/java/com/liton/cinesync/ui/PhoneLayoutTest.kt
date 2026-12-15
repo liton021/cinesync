@@ -237,7 +237,7 @@ class PhoneLayoutTest {
             override fun send(command: PlayerCommand) { guestCommands += command }
         }
         compose.setContent {
-            val context = LocalContext.current.applicationContext
+            val context = LocalContext.current
             val scope = rememberCoroutineScope()
             val view = remember {
                 PlayerWebView(context).apply {
@@ -271,7 +271,7 @@ class PhoneLayoutTest {
                 // viewport shrinks and pauses every subsequent play attempt.
                 view.webView().loadDataWithBaseURL("https://fixture.test/", """
                     <meta name="viewport" content="width=device-width,initial-scale=1">
-                    <video playsinline></video><script>
+                    <video muted playsinline></video><script>
                     const v = document.querySelector('video');
                     const canvas = document.createElement('canvas');
                     const ctx = canvas.getContext('2d');
@@ -330,9 +330,12 @@ class PhoneLayoutTest {
             assertEquals("false", js("v.paused"))
         }
         compose.waitUntil(10_000) { position() > 0.6 }
+        val viewport = js("[innerWidth,innerHeight]")
         rotate(true)
         assertAdvancing(0.5)
+        assertEquals(viewport, js("[innerWidth,innerHeight]"))
         rotate(false)
+        assertEquals(viewport, js("[innerWidth,innerHeight]"))
         assertAdvancing(4.5)
         compose.runOnIdle {
             check(hostRelay.heartbeats >= 2)

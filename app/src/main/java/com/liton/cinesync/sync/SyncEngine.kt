@@ -68,7 +68,7 @@ class SyncEngine(
     private var lastRoomPositionMs = 0L
     private var lastPositionAtMs: Long? = null
     private var playerSampleAtMs: Long? = null
-    private var pagePauseAtMs: Long? = null
+    private var pausedByPage = false
     private var lastPlaying = false
     private var lastRate = 1f
     private var pendingNudge = false
@@ -92,12 +92,12 @@ class SyncEngine(
             // from before the stall would skip the scene we just buffered.
             lastPositionAtMs = null
         }
-        // A page can report a transient pause on a resize before resuming.
-        // Explicit local and remote controls set the intent in recordControl.
+        // A site interruption is local even if it lasts several heartbeats.
+        // recordControl has already set paused for an actual room pause.
         if (!playerState.paused || !playerState.hooked || holding) {
-            pagePauseAtMs = null
+            pausedByPage = false
         } else if (!state.localPlayer.paused) {
-            pagePauseAtMs = time
+            pausedByPage = true
         }
         _state.value = state.copy(
             localPlayer = if (holding) playerState.copy(paused = false) else playerState,
@@ -190,7 +190,7 @@ class SyncEngine(
         lastLocalControlAt = null
         lastPositionAtMs = null
         playerSampleAtMs = null
-        pagePauseAtMs = null
+        pausedByPage = false
         lastPlaying = false
         lastRate = 1f
         pendingNudge = false
@@ -228,7 +228,7 @@ class SyncEngine(
     private fun recordControl(positionMs: Long, playing: Boolean, local: Boolean) {
         clearPartnerWait()
         val time = now()
-        pagePauseAtMs = null
+        pausedByPage = false
         playerSampleAtMs = time
         if (local) lastLocalControlAt = time
         lastRoomPositionMs = positionMs
@@ -350,10 +350,7 @@ class SyncEngine(
                 if (stall != null && time - stall >= SyncConstants.PRESENCE_TIMEOUT_MS) {
                     clearPartnerWait(resume = true)
                 }
-                // Never echo a local hold as a room pause.
-                if (_state.value.waitingForPartner) continue
-                val pause = pagePauseAtMs
-                if (pause != null && time - pause < SyncConstants.HEARTBEAT_INTERVAL_MS) continue
+                if (_state.value.waitingForPartner || pausedByPage) continue
                 val p = _state.value.localPlayer
                 if (p.hooked) {
                     send(
@@ -379,6 +376,8 @@ class SyncEngine(
                 val expectedLocal = lastRoomPositionMs + if (lastPlaying) ((time - atMs) * lastRate).toLong() else 0L
                 val current = _state.value.localPlayer
                 if (!current.hooked || current.stalled || time - atMs > SyncConstants.PRESENCE_TIMEOUT_MS) continue
+                // A position sample must never turn a playing seek into a pause.
+                if (!lastPlaying && !current.paused) continue
                 val correction = drift.evaluate(sampledPosition(current, time), expectedLocal, !current.paused, time)
                 when (correction) {
                     Correction.None -> if (pendingNudge) {
@@ -445,7 +444,9 @@ class SyncEngine(
             MessageType.STATE,
             Payload(
                 url = url,
-                pos = sampledPosition(local, now()).takeIf { local.hooked && !local.stalled && !state.waitingForPartner },
+                pos = sampledPosition(local, now()).takeIf {
+                    local.hooked && !local.stalled && !state.waitingForPartner && !pausedByPage
+                },
                 playing = !local.paused,
                 rate = local.rate,
                 stalled = local.stalled,
@@ -563,6 +564,13 @@ class SyncEngine(
         if (sentAt <= (lastPositionAtMs ?: -1L) || sentAt <= (lastPeerReportAtMs ?: -1L)) return
         lastPeerReportAtMs = sentAt
         val p = msg.payload
+        // The partner may still be paused while our PLAY is in transit, or
+        // its site may have stopped the video locally. Only a room control
+        // may pause this player. Ignore the conflicting position as well.
+        if (p.playing == false && !_state.value.localPlayer.paused) {
+            clearPartnerWait(resume = true)
+            return
+        }
         if (p.stalled == true && p.playing != false) {
             // A resize, seek or quality switch can briefly drain the decoder.
             // Only wait when a second heartbeat confirms a sustained stall.
