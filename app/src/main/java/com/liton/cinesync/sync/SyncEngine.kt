@@ -87,6 +87,11 @@ class SyncEngine(
         val holding = state.waitingForPartner && playerState.hooked
         val time = now()
         playerSampleAtMs = time
+        if (state.roomRole == RoomRole.Guest && state.localPlayer.stalled && !playerState.stalled && !playerState.paused) {
+            // The host may have waited for us. Extrapolating the last position
+            // from before the stall would skip the scene we just buffered.
+            lastPositionAtMs = null
+        }
         // A page can report a transient pause on a resize before resuming.
         // Explicit local and remote controls set the intent in recordControl.
         if (!playerState.paused || !playerState.hooked || holding) {
@@ -373,7 +378,7 @@ class SyncEngine(
                 val time = now()
                 val expectedLocal = lastRoomPositionMs + if (lastPlaying) ((time - atMs) * lastRate).toLong() else 0L
                 val current = _state.value.localPlayer
-                if (!current.hooked || current.stalled) continue
+                if (!current.hooked || current.stalled || time - atMs > SyncConstants.PRESENCE_TIMEOUT_MS) continue
                 val correction = drift.evaluate(sampledPosition(current, time), expectedLocal, !current.paused, time)
                 when (correction) {
                     Correction.None -> if (pendingNudge) {

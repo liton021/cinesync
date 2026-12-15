@@ -166,11 +166,16 @@ class PlaybackControlsTest {
             host.engine.setPlayerState(room.playing.copy(paused = true, positionMs = 124_000L))
             if (explicitPause) host.engine.togglePlayback()
             runCurrent()
-            room.guest.engine.setPlayerState(room.playing.copy(paused = explicitPause, positionMs = 121_000L))
+            // Recovery at t=4.1s leaves 1.9s of playback until the 6s report.
+            // The host has been waiting, so the guest must not skip ahead to
+            // an extrapolated pre-stall host position in the meantime.
+            val recoveredAt = 121_000L
+            room.guest.engine.setPlayerState(room.playing.copy(paused = explicitPause, positionMs = recoveredAt))
             advanceTimeBy(2_000)
+            if (!explicitPause) assertTrue(room.guest.commands.toString(), room.guest.commands.isEmpty())
             assertTrue(!host.engine.state.value.waitingForPartner)
             assertEquals(explicitPause, host.engine.state.value.localPlayer.paused)
-            val expected = if (explicitPause) PlayerCommand.Pause else PlayerCommand.PlayAt(121_000L)
+            val expected = if (explicitPause) PlayerCommand.Pause else PlayerCommand.PlayAt(recoveredAt + 1_900L)
             assertEquals(listOf(PlayerCommand.Pause, expected), host.commands)
             host.engine.leave()
             room.guest.engine.leave()

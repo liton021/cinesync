@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PlayCircle
@@ -416,7 +416,7 @@ private fun ChatButton(open: Boolean, unread: Int, onClick: () -> Unit, modifier
             }
         }) {
             Icon(
-                Icons.Default.Chat, if (open) "Hide chat" else "Show chat",
+                Icons.AutoMirrored.Filled.Chat, if (open) "Hide chat" else "Show chat",
                 tint = when {
                     unread > 0 -> Mint
                     open -> Violet
