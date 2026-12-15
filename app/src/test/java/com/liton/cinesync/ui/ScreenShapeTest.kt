@@ -62,18 +62,23 @@ class ScreenShapeTest {
     }
 
     @Test
-    fun chatOpensOnNormalLandscapePhone() {
-        assertTrue(ScreenShape.chatRailOpensByDefault(800))
+    fun normalLandscapePhoneCanShowPlayerAndChatSideBySide() {
+        assertTrue(ScreenShape.canSplitChat(800))
     }
 
     @Test
-    fun chatStartsClosedOnTinyLandscapeWindow() {
-        assertFalse(ScreenShape.chatRailOpensByDefault(400))
+    fun narrowSplitScreenDoesNotSqueezePlaybackButtonsToFitChat() {
+        assertFalse(ScreenShape.canSplitChat(400))
+        assertFalse(ScreenShape.canSplitChat(480))
     }
 
     @Test
-    fun chatOpensAtTheBreakpoint() {
-        assertTrue(ScreenShape.chatRailOpensByDefault(480))
+    fun splitLayoutAlwaysReservesEnoughRoomForTheControls() {
+        for (width in 320..1200) {
+            if (ScreenShape.canSplitChat(width)) {
+                assertTrue(width - ScreenShape.chatRailWidthDp(width) >= 320)
+            }
+        }
     }
 
     @Test

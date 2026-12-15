@@ -248,6 +248,7 @@ fun CinesyncApp() {
                     onOpenBrowser = { screen = Screen.BROWSER },
                     onTogglePlay = engine::togglePlayback,
                     onSeekBy = engine::seekBy,
+                    onSeekTo = engine::seekTo,
                     chatDraft = chatDraft,
                     onChatDraftChange = { chatDraft = it },
                     onSendChat = engine::sendChat,

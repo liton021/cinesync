@@ -177,6 +177,13 @@ class SyncEngine(
         onLocalSeek((current.positionMs + deltaMs).coerceIn(0L, end), !current.paused)
     }
 
+    /** Commit a scrub against the current media state, even if playback changed during the drag. */
+    fun seekTo(positionMs: Long) {
+        val current = playerForControl() ?: return
+        if (current.durationMs <= 0L) return
+        onLocalSeek(positionMs.coerceIn(0L, current.durationMs), !current.paused)
+    }
+
     // A second tap or a heartbeat can arrive before the WebView reports the
     // first command. Use the requested position and pause state immediately.
     private fun recordControl(positionMs: Long, playing: Boolean, local: Boolean) {

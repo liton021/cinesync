@@ -95,6 +95,21 @@ class PlaybackControlsTest {
     }
 
     @Test
+    fun scrubCommitsAnAbsolutePositionAndKeepsBothPlayersPaused() = runTest {
+        val room = Room(this)
+        room.watchTogether()
+        room.host.engine.togglePlayback()
+        runCurrent()
+        advanceTimeBy(350)
+        room.guest.engine.seekTo(410_000L)
+        runCurrent()
+        for (phone in listOf(room.host, room.guest)) {
+            assertEquals(PlayerCommand.SeekTo(410_000L, false), phone.commands.last())
+            assertTrue(phone.engine.state.value.localPlayer.paused)
+        }
+    }
+
+    @Test
     fun onlyNetworkDelayAdvancesAPlayingSeek() = runTest {
         val room = Room(this)
         room.watchTogether()

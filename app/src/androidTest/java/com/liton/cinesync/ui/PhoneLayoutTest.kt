@@ -1,13 +1,15 @@
 package com.liton.cinesync.ui
 
 import android.graphics.Bitmap
-import android.view.WindowManager
+import android.content.res.Configuration
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import com.liton.cinesync.R
 import com.liton.cinesync.data.AdBlockMode
 import com.liton.cinesync.data.RoomHistoryEntry
 import com.liton.cinesync.sync.ChatMessage
@@ -20,7 +22,6 @@ import com.liton.cinesync.ui.screens.SettingsScreen
 import com.liton.cinesync.ui.theme.CinesyncTheme
 import com.liton.cinesync.web.PlayerWebView
 import org.junit.Assert.assertEquals
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -28,12 +29,6 @@ import java.io.File
 /** Exercise the real phone layout with local fixtures, without contacting a room. */
 class PhoneLayoutTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
-
-    @Before fun matchAppKeyboardMode() {
-        compose.runOnUiThread {
-            compose.activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        }
-    }
 
     private fun capture(name: String) {
         compose.waitForIdle()
@@ -101,7 +96,7 @@ class PhoneLayoutTest {
                     ),
                     partnerPresent = true, partnerName = "Sam", relayReady = true,
                     orientationLock = null, onOrientationLockChange = {}, onBack = {},
-                    onOpenBrowser = { selected = true }, onTogglePlay = {}, onSeekBy = {},
+                    onOpenBrowser = { selected = true }, onTogglePlay = {}, onSeekBy = {}, onSeekTo = {},
                     chatDraft = draft, onChatDraftChange = { draft = it }, onSendChat = { sent = it },
                 )
             }
@@ -118,6 +113,69 @@ class PhoneLayoutTest {
         compose.onNodeWithText("VX9ZNT").assertIsDisplayed()
         compose.onNodeWithContentDescription("Send").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("Ready!", sent) }
+    }
+
+    @Test fun fullscreenControlsSurviveRotationAndChat() {
+        var leftRoom = false
+        var position by mutableLongStateOf(821_000L)
+        var paused by mutableStateOf(true)
+        val seeks = mutableListOf<Long>()
+        compose.setContent {
+            val context = LocalContext.current
+            // A local poster keeps the controller legible against a bright scene
+            // and exercises WebView reattachment without an external video host.
+            val player = remember {
+                val bytes = context.resources.openRawResource(R.drawable.movie_night).use { it.readBytes() }
+                val poster = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                PlayerWebView(context).apply {
+                    webView().loadDataWithBaseURL(null,
+                        "<body style='margin:0;background:black'><video style='width:100%;height:100%;object-fit:cover' poster='data:image/webp;base64,$poster'></video>",
+                        "text/html", "UTF-8", null)
+                }
+            }
+            DisposableEffect(player) { onDispose { player.destroy() } }
+            var orientation by remember { mutableStateOf<Int?>(null) }
+            var draft by remember { mutableStateOf("") }
+            CinesyncTheme {
+                RoomScreen(
+                    roomCode = "VX9ZNT", webView = player, hasContent = true,
+                    playerState = PlayerState(positionMs = position, durationMs = 6_085_000, paused = paused, hooked = true),
+                    statusMessage = null, chatMessages = listOf(
+                        ChatMessage("a:1", "Love this scene!", false, "Sam"),
+                        ChatMessage("b:1", "Me too", true, "Nadia"),
+                    ),
+                    partnerPresent = true, partnerName = "Sam", relayReady = true,
+                    orientationLock = orientation, onOrientationLockChange = { orientation = it },
+                    onBack = { leftRoom = true }, onOpenBrowser = {}, onTogglePlay = { paused = !paused },
+                    onSeekBy = { position += it }, onSeekTo = { seeks += it; position = it },
+                    chatDraft = draft, onChatDraftChange = { draft = it }, onSendChat = {},
+                )
+            }
+        }
+        val config = compose.activity.resources
+        fun control(label: String) = compose.onNodeWithContentDescription(label)
+        control("Watch in landscape").performClick()
+        compose.waitUntil(10_000) { config.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        compose.onNodeWithText("Room chat").assertDoesNotExist()
+        control("Play").assertIsDisplayed()
+        control("Forward 10 seconds").performClick()
+        compose.onNodeWithText("13:51").assertIsDisplayed()
+        control("Back 10 seconds").performClick()
+        compose.onNodeWithText("13:41").assertIsDisplayed()
+        capture("fullscreen")
+        control("Video position").performTouchInput { swipeRight() }
+        compose.runOnIdle { check(seeks.size == 1 && seeks.single() > 821_000 && paused) }
+        control("Show chat").performClick()
+        compose.onNodeWithText("Room chat").assertIsDisplayed()
+        control("Play").performClick()
+        control("Pause").performClick()
+        capture("fullscreen-chat")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Room chat").assertDoesNotExist()
+        control("Leave landscape").performClick()
+        compose.waitUntil(10_000) { config.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
+        control("Watch in landscape").assertIsDisplayed()
+        compose.runOnIdle { check(!leftRoom && paused && position == seeks.single()) }
     }
 
     @Test fun openPastedLinkInRoom() {
