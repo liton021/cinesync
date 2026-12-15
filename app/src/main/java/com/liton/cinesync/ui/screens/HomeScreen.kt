@@ -60,7 +60,7 @@ fun HomeScreen(
         }
     }
 
-    CinemaLayout(onOpenSettings, enabled = !busy) {
+    CinemaLayout(onOpenSettings, enabled = !busy, compactArtwork = history.size == 3) {
         Text(
             "Hi, $displayName", style = CineType.H1, color = TextPrimary,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -80,7 +80,7 @@ fun HomeScreen(
             icon = Icons.Rounded.Key, secondary = true, enabled = !busy,
         )
         if (!joining) error?.let { Text(it, Modifier.padding(top = 12.dp), color = Coral, style = CineType.Caption) }
-        Spacer(Modifier.height(30.dp))
+        Spacer(Modifier.height(24.dp))
         Text("Recent rooms", Modifier.fillMaxWidth(), style = CineType.H2, color = TextPrimary)
         Spacer(Modifier.height(8.dp))
         if (history.isEmpty()) {
@@ -127,7 +127,7 @@ private fun EmptyHistory() {
 private fun RecentRoom(entry: RoomHistoryEntry, index: Int, enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(

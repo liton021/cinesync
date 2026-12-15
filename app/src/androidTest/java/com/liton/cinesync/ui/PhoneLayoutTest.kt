@@ -1,10 +1,12 @@
 package com.liton.cinesync.ui
 
 import android.graphics.Bitmap
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.liton.cinesync.data.AdBlockMode
 import com.liton.cinesync.data.RoomHistoryEntry
@@ -18,13 +20,20 @@ import com.liton.cinesync.ui.screens.SettingsScreen
 import com.liton.cinesync.ui.theme.CinesyncTheme
 import com.liton.cinesync.web.PlayerWebView
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
 
 /** Exercise the real phone layout with local fixtures, without contacting a room. */
 class PhoneLayoutTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Before fun matchAppKeyboardMode() {
+        compose.runOnUiThread {
+            compose.activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+    }
 
     private fun capture(name: String) {
         compose.waitForIdle()
@@ -103,8 +112,10 @@ class PhoneLayoutTest {
         check(mine.left > theirs.left)
         compose.onNodeWithText("Choose a video").performClick()
         compose.onNodeWithContentDescription("Play").assertIsDisplayed()
+        capture("player")
         compose.onNode(hasSetTextAction()).performClick().performTextInput("Ready!")
         capture("typing")
+        compose.onNodeWithText("VX9ZNT").assertIsDisplayed()
         compose.onNodeWithContentDescription("Send").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("Ready!", sent) }
     }

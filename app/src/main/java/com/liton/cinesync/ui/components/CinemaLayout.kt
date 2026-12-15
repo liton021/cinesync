@@ -38,6 +38,7 @@ import com.liton.cinesync.ui.theme.*
 fun CinemaLayout(
     onOpenSettings: (() -> Unit)? = null,
     enabled: Boolean = true,
+    compactArtwork: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val config = LocalConfiguration.current
@@ -83,9 +84,12 @@ fun CinemaLayout(
                 .fillMaxSize().verticalScroll(scroll),
             verticalArrangement = if (wide) Arrangement.Center else Arrangement.Top,
         ) {
-            if (!wide) artwork(Modifier.fillMaxWidth().aspectRatio(1.13f))
+            if (!wide) {
+                val ratio = if (compactArtwork) 1.32f else 1.13f
+                artwork(Modifier.fillMaxWidth().aspectRatio(ratio))
+            }
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = if (wide) 22.dp else 0.dp, bottom = 28.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = if (wide) 22.dp else 0.dp, bottom = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 content = content,
             )
