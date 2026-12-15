@@ -10,8 +10,13 @@ and the action fails before the build starts.
 ## Continuous integration
 
 `.github/workflows/build.yml` runs for pushes to `main`, pull requests, and manual
-workflow dispatch. It runs the unit tests and assembles the debug APKs, then
-uploads them as the `cinesync-debug` artifact.
+workflow dispatch. It runs the unit tests and builds **CineSync Preview** with
+release code and resource shrinking. The preview uses a debug signing key and
+its own application ID, so it can be installed alongside the public release.
+
+Download one standalone APK per phone from the run's artifacts. Choose
+`app-arm64-v8a-preview.apk` for most phones, `app-armeabi-v7a-preview.apk` for
+32-bit ARM devices, or `app-x86_64-preview.apk` for x86_64 emulators.
 
 ## Release
 
@@ -38,13 +43,9 @@ Gradle's ABI split configuration publishes four APKs:
 | `cinesync-x86_64.apk` | x86_64 emulators or devices |
 | `cinesync-universal.apk` | You don't know the device ABI; larger download |
 
-Use the same ABI variant on both phones for consistency. The app is ordinary
-Kotlin/Compose, which compiles to DEX bytecode and is not tied to CPU ABI. At the
-current dependency set, the ABI APK sizes may be very similar: splits only save
-space when the app or its native dependencies contain ABI-specific libraries.
-
-**Expected outcome:** as the codebase grows, each split APK excludes native
-libraries for other architectures. The universal APK always includes all ABIs.
+Choose the appropriate ABI for each phone. Both phones can use different ABIs
+of the same version. Splitting removes other architectures' native libraries.
+Most of CineSync's Kotlin and Compose code is shared across architectures.
 
 ## Relay (Firebase Realtime Database)
 

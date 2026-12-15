@@ -37,8 +37,19 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
-      - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
+      - name: Assemble optimized per-ABI preview APKs
+        run: ./gradlew :app:assemblePreview -Pcinesync.splitsOnly --stacktrace --no-daemon
+
+      - name: Verify APK signatures and architectures
+        run: |
+          tools="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/34.0.0"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            apk="app/build/outputs/apk/preview/app-$abi-preview.apk"
+            "$tools/apksigner" verify "$apk"
+            actual=$(unzip -Z1 "$apk" | awk -F/ '/^lib\// {print $2}' | sort -u)
+            test "$actual" = "$abi"
+            stat --format='%n %s bytes' "$apk"
+          done
 
       - name: Dump unit test results on failure
         if: failure()
@@ -48,9 +59,23 @@ jobs:
             sed -n '1,40p' "$f" || true
           done
 
-      - name: Upload debug APKs
-        uses: actions/upload-artifact@v4
+      - name: Upload ARM64 APK
+        uses: actions/upload-artifact@v7
         with:
-          name: cinesync-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/preview/app-arm64-v8a-preview.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload 32-bit ARM APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: app/build/outputs/apk/preview/app-armeabi-v7a-preview.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: app/build/outputs/apk/preview/app-x86_64-preview.apk
+          archive: false
           if-no-files-found: error

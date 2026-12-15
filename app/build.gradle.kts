@@ -28,7 +28,7 @@ android {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // ABI splits: one small APK per CPU architecture, plus a universal one.
+    // CI previews only need the individual architecture downloads.
     // Most modern phones are arm64-v8a. Old ones are armeabi-v7a.
     // x86_64 is for emulators.
     // ─────────────────────────────────────────────────────────────────────
@@ -37,7 +37,7 @@ android {
             isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
+            isUniversalApk = !providers.gradleProperty("cinesync.splitsOnly").isPresent
         }
     }
 
@@ -72,6 +72,14 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
+        }
+        create("preview") {
+            // Use release shrinking while keeping test installs separate.
+            initWith(getByName("release"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
     }
 
