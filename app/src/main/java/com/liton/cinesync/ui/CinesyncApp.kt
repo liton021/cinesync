@@ -28,8 +28,6 @@ import kotlinx.coroutines.launch
 
 private enum class Screen { HOME, SETTINGS, ROOM, BROWSER }
 
-private data class ActiveRoom(val code: String, val isHost: Boolean)
-
 @Composable
 fun CinesyncApp() {
     val context = LocalContext.current
@@ -92,7 +90,6 @@ fun CinesyncApp() {
     }
 
     var screen by remember { mutableStateOf(Screen.HOME) }
-    var activeRoom by remember { mutableStateOf<ActiveRoom?>(null) }
     // The room's zoom choice lives here so it survives a trip to the browser
     // and is cleared when the room is left.
     var roomOrientationLock by remember { mutableStateOf<Int?>(null) }
@@ -132,7 +129,6 @@ fun CinesyncApp() {
         engine.leave()
         playerWebView.setSiteVolumeMax(false)
         playerWebView.setCinemaMode(false)
-        activeRoom = null
         localContentUrl = null
         chatDraft = ""
         screen = Screen.HOME
@@ -208,35 +204,10 @@ fun CinesyncApp() {
             displayName = profile.name,
             history = history,
             onOpenSettings = { screen = Screen.SETTINGS },
-            onCreateRoom = {
-                val code = generateRoomCode()
-                scope.launch {
-                    engine.createRoom(code)
-                    settings.recordRoom(code, wasHost = true)
-                    activeRoom = ActiveRoom(code, isHost = true)
-                    localContentUrl = null
-                    screen = Screen.ROOM
-                }
-            },
-            onJoinRoom = { code ->
-                if (code.isNotBlank()) {
-                    scope.launch {
-                        engine.joinRoom(code)
-                        settings.recordRoom(code, wasHost = false)
-                        activeRoom = ActiveRoom(code, isHost = false)
-                        localContentUrl = null
-                        screen = Screen.ROOM
-                    }
-                }
-            },
-            onOpenHistoryRoom = { entry ->
-                scope.launch {
-                    if (entry.wasHost) {
-                        engine.createRoom(entry.code)
-                    } else {
-                        engine.joinRoom(entry.code)
-                    }
-                    activeRoom = ActiveRoom(entry.code, entry.wasHost)
+            onOpenRoom = { code, asHost ->
+                val result = if (asHost) engine.createRoom(code) else engine.joinRoom(code)
+                result.onSuccess {
+                    settings.recordRoom(code, wasHost = asHost)
                     localContentUrl = null
                     screen = Screen.ROOM
                 }
@@ -260,12 +231,9 @@ fun CinesyncApp() {
         )
 
         Screen.ROOM -> {
-            val room = activeRoom
-            if (room == null) {
-                screen = Screen.HOME
-            } else {
+            uiState.roomCode?.let { code ->
                 RoomScreen(
-                    roomCode = room.code,
+                    roomCode = code,
                     webView = playerWebView,
                     playerState = uiState.localPlayer,
                     hasContent = contentUrl != null,
@@ -300,10 +268,4 @@ fun CinesyncApp() {
             },
         )
     }
-}
-
-/** 6 characters from an unambiguous alphabet (no 0/O or 1/I confusion). */
-private fun generateRoomCode(): String {
-    val alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-    return (1..6).map { alphabet.random() }.joinToString("")
 }
