@@ -36,7 +36,7 @@ data class SyncUiState(
     val contentUrl: String? = null,
 )
 
-data class ChatMessage(val id: String, val text: String, val mine: Boolean)
+data class ChatMessage(val id: String, val text: String, val mine: Boolean, val senderName: String? = null)
 
 /**
  * The playback coordinator. Both room participants have full control.
@@ -218,7 +218,7 @@ class SyncEngine(
     fun sendChat(text: String) {
         val safe = text.trim().take(500)
         if (safe.isEmpty()) return
-        val message = newMessage(MessageType.CHAT, Payload(text = safe), SyncMessage.newId("chat"))
+        val message = newMessage(MessageType.CHAT, Payload(text = safe, name = displayName), SyncMessage.newId("chat"))
         appendChat(message)
         scope.launch { transport.send(message) }
     }
@@ -227,7 +227,10 @@ class SyncEngine(
         if (type != MessageType.CHAT) return null
         val text = payload.text?.trim()?.take(500).orEmpty()
         if (text.isEmpty()) return null
-        return ChatMessage(id = "$from:$id", text = text, mine = from == participantId)
+        return ChatMessage(
+            id = "$from:$id", text = text, mine = from == participantId,
+            senderName = payload.name?.trim()?.take(40)?.takeIf { it.isNotBlank() },
+        )
     }
 
     private fun appendChat(message: SyncMessage) {

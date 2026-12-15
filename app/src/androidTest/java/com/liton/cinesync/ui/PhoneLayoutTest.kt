@@ -1,13 +1,19 @@
 package com.liton.cinesync.ui
 
 import android.graphics.Bitmap
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.liton.cinesync.data.RoomHistoryEntry
+import com.liton.cinesync.sync.ChatMessage
+import com.liton.cinesync.sync.PlayerState
 import com.liton.cinesync.ui.screens.HomeScreen
 import com.liton.cinesync.ui.screens.NameSetupScreen
+import com.liton.cinesync.ui.screens.RoomScreen
 import com.liton.cinesync.ui.theme.CinesyncTheme
+import com.liton.cinesync.web.PlayerWebView
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -20,6 +26,9 @@ class PhoneLayoutTest {
     private fun capture(name: String) {
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        // Compose can be idle just before the first frame or an IME transition
+        // reaches the display. Wait for Android's windows to settle as well.
+        instrumentation.uiAutomation.waitForIdle(600, 6000)
         val folder = instrumentation.targetContext.getExternalFilesDir("screenshots")
         val bitmap = instrumentation.uiAutomation.takeScreenshot()
         File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -58,5 +67,42 @@ class PhoneLayoutTest {
         compose.onNodeWithText("Join room").performScrollTo().performClick()
         compose.onNode(hasSetTextAction()).assertTextContains("VX9ZNT")
         compose.onNodeWithText("Couldn’t join VX9ZNT", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun chatStaysReachableWhenTypingAndKeepsEachSenderOnTheirSide() {
+        var sent = ""
+        compose.setContent {
+            val context = LocalContext.current
+            val player = remember { PlayerWebView(context) }
+            DisposableEffect(player) { onDispose { player.destroy() } }
+            var draft by remember { mutableStateOf("") }
+            var selected by remember { mutableStateOf(false) }
+            CinesyncTheme {
+                RoomScreen(
+                    roomCode = "VX9ZNT", webView = player, hasContent = selected,
+                    playerState = PlayerState(positionMs = 821000, durationMs = 6085000, hooked = true),
+                    statusMessage = null,
+                    chatMessages = listOf(
+                        ChatMessage("a:1", "Ready for movie night?", false, "Sam"),
+                        ChatMessage("b:1", "Got the popcorn 🍿", true, "Nadia"),
+                        ChatMessage("c:1", "Let’s go!", false, "Maya"),
+                    ),
+                    partnerPresent = true, partnerName = "Sam", relayReady = true,
+                    orientationLock = null, onOrientationLockChange = {}, onBack = {},
+                    onOpenBrowser = { selected = true }, onTogglePlay = {}, onSeekBy = {},
+                    chatDraft = draft, onChatDraftChange = { draft = it }, onSendChat = { sent = it },
+                )
+            }
+        }
+        capture("room")
+        val mine = compose.onNodeWithText("Got the popcorn 🍿").getUnclippedBoundsInRoot()
+        val theirs = compose.onNodeWithText("Let’s go!").getUnclippedBoundsInRoot()
+        check(mine.left > theirs.left)
+        compose.onNodeWithText("Choose a video").performClick()
+        compose.onNodeWithContentDescription("Play").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).performClick().performTextInput("Ready!")
+        capture("typing")
+        compose.onNodeWithContentDescription("Send").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals("Ready!", sent) }
     }
 }

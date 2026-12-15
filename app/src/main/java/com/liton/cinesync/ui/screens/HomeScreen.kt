@@ -157,7 +157,9 @@ private fun JoinSheet(
     val clipboard = LocalClipboardManager.current
     val valid = code.length >= 4 && !busy
     fun edit(input: String) {
-        code = input.uppercase().filter { it.isLetterOrDigit() }.take(8)
+        val trimmed = input.trim()
+        val value = trimmed.substringAfterLast("with code ", trimmed)
+        code = value.uppercase().filter { it.isLetterOrDigit() }.take(8)
         onEdit()
     }
     FormSheet("Join a room", onDismiss) {
