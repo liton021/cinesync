@@ -229,7 +229,7 @@ fun CinesyncApp() {
                     }
                 }
             },
-            onOpenHistoryRoom = { entry: RoomHistoryEntry ->
+            onOpenHistoryRoom = { entry ->
                 scope.launch {
                     if (entry.wasHost) {
                         engine.createRoom(entry.code)
