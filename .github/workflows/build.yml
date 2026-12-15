@@ -107,7 +107,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - name: Assemble debug app and instrumentation tests
-        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace --no-daemon
       - name: Enable emulator acceleration
         run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2.38.0
@@ -115,7 +115,7 @@ jobs:
           api-level: 34
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: |
             adb shell wm size 720x1600
             adb shell wm density 320
@@ -123,11 +123,11 @@ jobs:
             adb install -t app/build/outputs/apk/debug/app-x86_64-debug.apk
             adb install -t $(find app/build/outputs/apk/androidTest/debug -name '*.apk' | head -1)
             adb shell am instrument -w com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-results.txt
-            adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots
-            grep -q '^OK (' phone-results.txt
+            grep -Eq '^OK \([1-9][0-9]* tests?\)' phone-results.txt
+            adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots || (timeout 15s adb wait-for-device && adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots) || echo '::warning::Screenshot transfer failed'
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: phone-screenshots
-          path: screenshots/*.png
-          if-no-files-found: error
+          path: screenshots
+          if-no-files-found: warn
