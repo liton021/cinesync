@@ -10,7 +10,8 @@ and the action fails before the build starts.
 ## Continuous integration
 
 `.github/workflows/build.yml` runs for pushes to `main`, pull requests, and manual
-workflow dispatch. It runs the unit tests on every build. Pull requests and
+workflow dispatch. It runs the JavaScript player tests and Android unit tests
+on every build. Pull requests and
 manual runs with `preview=true` also build **CineSync Preview** with release code
 and resource shrinking. The preview uses a debug signing key and its own
 application ID, so it can be installed alongside the public release.
@@ -18,9 +19,9 @@ application ID, so it can be installed alongside the public release.
 To run the phone UI tests on an Android 14 emulator and capture the
 `phone-screenshots` artifact, push the branch and run
 `gh workflow run build.yml --ref <branch> -f preview=false -f phone=true`.
-The tests use local room data and a 720 × 1600 display. The fullscreen test
-rotates that display and places a bundled poster in the player WebView to
-check the controls, scrubbing and chat without a third-party video service.
+The tests use local room data and a 720 × 1600 display. A bundled poster lets
+the tests check controls, scrubbing and chat. A second fixture generates a
+video track in the WebView to verify playback through rotation and Back.
 
 Download one standalone APK per phone from the run's artifacts. Choose
 `app-arm64-v8a-preview.apk` for most phones, `app-armeabi-v7a-preview.apk` for
@@ -33,13 +34,18 @@ Download one standalone APK per phone from the run's artifacts. Choose
 From the repository root:
 
 ```bash
-git tag -a v0.4.3 -m 'CineSync v0.4.3'
-git push origin v0.4.3
+git tag -a v0.4.4 -m 'CineSync v0.4.4'
+git push origin v0.4.4
 ```
 
 Use the tag matching `versionName` in `app/build.gradle.kts`. The Release
 workflow tests the app, builds signed APKs, verifies the packages, versions and
 architectures, then publishes them with `SHA256SUMS.txt` on GitHub Releases.
+
+For installable signed APKs on a branch, run
+`gh workflow run release.yml --ref <branch> -f version=v0.4.4 -f publish=false`.
+This stores each APK and the checksums as individual Actions artifacts. Pushing
+a version tag still publishes the release.
 
 ### Outputs
 

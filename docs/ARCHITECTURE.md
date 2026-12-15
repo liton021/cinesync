@@ -187,24 +187,14 @@ User A taps play
 
 ## 4. Sequence: buffering
 
-```
-B's agent reports "waiting"
-  │
-  ├─ B sends Message.Buffering(true)
-  ▼
-A receives it
-  │
-  └─ A pauses locally, shows "waiting for partner"
-  
-B reports "playing"
-  │
-  ├─ B sends Message.Buffering(false) + current position
-  ▼
-A resumes at B's position
-```
+Each phone keeps one mounted room WebView through layout changes. Its agent
+can lower the bitrate ceiling on compatible adaptive players when the local
+buffer runs low. The site's automatic selection can use the full range again
+after recovery. Quality choices stay local.
 
-Rule: **the slower participant always wins.** Nobody watches ahead of a partner
-who is stalled.
+A short wait for media data can accompany a viewport resize or bitrate change.
+The other player waits only after consecutive stalled reports and resumes on
+recovery. See the [buffering contract](SYNC_PROTOCOL.md#6-buffering-contract).
 
 ## 5. Failure modes and what we do
 

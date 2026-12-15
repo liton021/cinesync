@@ -52,7 +52,8 @@ rooms, no friend lists, no profiles, no social features in v1.
 - Drift 500 ms – 1.5 s: temporarily nudge `playbackRate` (e.g. 1.03 / 0.97)
   until caught up, then restore.
 - Drift over 1.5 s: hard seek to target time.
-- If either participant is buffering, both pause and wait.
+- Brief buffering stays local. On sustained buffering, the other player waits
+  and resumes when the stalled player recovers.
 
 ### R5 Graceful degradation
 - If injection fails on a site, detect it (no hook reported within N seconds).

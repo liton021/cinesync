@@ -130,6 +130,30 @@ class PlaybackControlsTest {
     }
 
     @Test
+    fun staggeredWebViewSamplesAndABriefPagePauseDoNotCauseFalseDrift() = runTest {
+        val room = Room(this)
+        room.watchTogether()
+        val host = room.host.engine
+        val guest = room.guest.engine
+        // Both play the same scene. Guest ticks arrive 900 ms earlier.
+        repeat(3) { index ->
+            advanceTimeBy(100)
+            guest.setPlayerState(room.playing.copy(positionMs = 120_100L + index * 1_000))
+            advanceTimeBy(900)
+            host.setPlayerState(room.playing.copy(positionMs = 121_000L + index * 1_000))
+            runCurrent()
+        }
+        // The host page emits a temporary pause across the next heartbeat.
+        advanceTimeBy(900)
+        host.setPlayerState(room.playing.copy(positionMs = 123_900, paused = true))
+        advanceTimeBy(200)
+        host.setPlayerState(room.playing.copy(positionMs = 123_900))
+        guest.setPlayerState(room.playing.copy(positionMs = 124_100))
+        advanceTimeBy(1_000)
+        assertTrue(room.guest.commands.toString(), room.guest.commands.isEmpty())
+    }
+
+    @Test
     fun sustainedBufferingRecoversLocallyUnlessSomeoneExplicitlyPaused() = runTest {
         for (explicitPause in listOf(false, true)) {
             val room = Room(this)

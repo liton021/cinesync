@@ -86,7 +86,7 @@ room reads and writes for testing only.
       instead of only asking, so a late joiner is never left without the link.
 - [ ] Two-phone verification of link sync.
 
-## v0.4.3 — Mobile redesign and room history (current)
+## v0.4.3 — Mobile redesign and room history
 
 - [x] Original cinema artwork, phone onboarding, code sharing and a link picker.
 - [x] Chat ownership survives rejoining, restarting and changing the display name.
@@ -94,6 +94,13 @@ room reads and writes for testing only.
 - [x] Keep play, pause and skips at the current video position across phones.
 - [x] Fullscreen transport controls and a shared timeline with optional chat.
 - [x] Publish architecture-specific APKs with checksums.
+
+## v0.4.4 — Playback continuity and unread chat
+
+- [x] Keep the video attached through landscape, portrait and fullscreen Back.
+- [x] Move landscape chat to the left and show unread replies over the movie.
+- [x] Let short stalls pass and resume after waiting for a partner's stream.
+- [x] Adjust bitrate limits to local buffer conditions on supported players.
 
 ## v0.5.0 — Comfortable
 

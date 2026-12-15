@@ -36,17 +36,25 @@ the site’s controls. The player reports elapsed time and duration when
 available. The center button toggles playback, the adjacent buttons move
 ten seconds, and the expand icon switches to landscape. A skip while paused
 keeps playback paused. The orientation choice survives browser navigation.
+Rotating, expanding the picture, opening chat or returning to portrait resizes
+the same player on this phone. Playback continues from the current position.
+These layout changes never send a play, pause or seek to the room.
 
 Fullscreen opens with chat closed. Play, pause and both skip controls sit
 over the center of the picture. Drag the timeline to preview a position and
 release to seek once for the room. Controls fade out after three seconds of
 playback and a tap brings them back. The system bars hide and can be revealed
-by swiping. The chat button opens a side rail or an overlay in narrow windows.
+by swiping. Chat opens on the left, over the picture in narrow windows.
 Back closes chat, then exits fullscreen. The arrow and collapse icon return
 to portrait. A site’s native fullscreen view has its own controls and Android
 Back closes it first.
 
 ### Chat
+
+New replies turn the fullscreen chat icon green and show an unread count, up
+to `9+`. The icon stays available when the playback controls fade. Opening
+chat or returning to portrait clears it. Your own messages and the initial
+history do not count. New replies recovered on reconnect count once.
 
 Messages from this installation appear on the right. Incoming messages
 appear on the left with the sender’s name when available. Up to 50 messages

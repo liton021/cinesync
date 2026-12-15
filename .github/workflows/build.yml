@@ -21,6 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test player behavior in the page agent
+        run: node --test app/src/test/js/*.test.js
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:

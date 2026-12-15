@@ -7,8 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version tag matching the app version (e.g. v0.4.3)'
+        description: 'Version tag matching the app version (e.g. v0.4.4)'
         required: true
+      publish:
+        description: Publish the signed APKs on GitHub Releases
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -41,6 +45,9 @@ jobs:
             exit 1
           fi
           ls "$SDK" | head -20
+
+      - name: Test player behavior in the page agent
+        run: node --test app/src/test/js/*.test.js
 
       - name: Prepare release signing key
         env:
@@ -87,7 +94,36 @@ jobs:
           sha256sum *.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Save signed ARM64 APK
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/cinesync-arm64-v8a.apk
+          archive: false
+
+      - name: Save signed 32-bit ARM APK
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/cinesync-armeabi-v7a.apk
+          archive: false
+
+      - name: Save signed x86_64 APK
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/cinesync-x86_64.apk
+          archive: false
+
+      - name: Save checksums
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/SHA256SUMS.txt
+          archive: false
+
       - name: Publish release
+        if: github.event_name == 'push' || inputs.publish
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -95,13 +131,10 @@ jobs:
           name: CineSync ${{ env.RELEASE_TAG }}
           body: |
             ## What's new
-            - A new mobile design with original cinema artwork, clearer controls and quick access to recent rooms.
-            - Fullscreen starts with the picture filling the player and chat tucked away. Tap for centered playback controls, drag the timeline to seek, or open chat from the top bar. Back returns to your room.
-            - Share a room code from the player. Paste a video link to open it directly or browse a site first.
-            - Chat shows who sent each new message and keeps the composer within reach while you watch.
-            - Your new messages stay on the right when you rejoin a room, reopen CineSync or change your display name.
-            - Chat restores the last 50 messages, even after long stretches of playback. Messages from before this update may still appear on the left.
-            - Play, pause and 10-second skips keep the current movie position in sync across phones. Skipping while paused keeps both players paused.
+            - Switch between portrait and fullscreen independently on each phone. Back keeps your video playing or paused as you left it.
+            - Landscape chat opens on the left. New replies turn the chat icon green and show a count even while playback controls are hidden.
+            - Brief buffering stays local. If a longer interruption makes the other player wait, it resumes when the stream recovers.
+            - Compatible HLS.js and Video.js players can reduce bitrate when the local buffer runs low and return to full automatic quality after recovery.
 
             ### Download
             - **Most Android phones** — `cinesync-arm64-v8a.apk`

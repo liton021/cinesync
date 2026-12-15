@@ -102,7 +102,10 @@
   window.addEventListener('orientationchange', rememberPlayback, true);
   window.addEventListener('resize', rememberPlayback, true);
   document.addEventListener('fullscreenchange', rememberPlayback, true);
-  document.addEventListener('visibilitychange', function () { resizePlayback = null; }, true);
+  // Leave direct interaction with a site's fullscreen controls alone.
+  ['visibilitychange', 'pointerdown', 'keydown'].forEach(function (event) {
+    document.addEventListener(event, function () { resizePlayback = null; }, true);
+  });
 
   // Use only the current buffered range. Bytes after a seek gap cannot help
   // play through the next few seconds.
@@ -136,7 +139,7 @@
     var players = videojs.getPlayers();
     for (var id in players) {
       var player = players[id];
-      if (!player || !player.qualityLevels || !player.el().contains(el)) continue;
+      if (!player || !player.qualityLevels || !player.el() || !player.el().contains(el)) continue;
       var levels = player.qualityLevels();
       var active = levels[levels.selectedIndex];
       if (!active || !active.bitrate || levels.length < 2) return;
@@ -147,7 +150,11 @@
       if (high.length === tracks.length) return;
       high.forEach(function (t) { t.enabled = false; });
       return function () {
-        high.forEach(function (t) { if (Array.prototype.indexOf.call(levels, t) >= 0) t.enabled = true; });
+        // A site change during the temporary cap supersedes our selection.
+        if (tracks.length !== levels.length || tracks.some(function (t, index) {
+          return levels[index] !== t || t.enabled !== (high.indexOf(t) < 0);
+        })) return;
+        high.forEach(function (t) { t.enabled = true; });
       };
     }
   }

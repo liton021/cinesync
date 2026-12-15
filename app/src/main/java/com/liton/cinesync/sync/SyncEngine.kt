@@ -67,6 +67,8 @@ class SyncEngine(
     private var lastLocalControlAt: Long? = null
     private var lastRoomPositionMs = 0L
     private var lastPositionAtMs: Long? = null
+    private var playerSampleAtMs: Long? = null
+    private var pagePauseAtMs: Long? = null
     private var lastPlaying = false
     private var lastRate = 1f
     private var pendingNudge = false
@@ -81,14 +83,32 @@ class SyncEngine(
     fun setPlayerState(playerState: PlayerState) {
         // A temporary local hold keeps the room's playing intent. Pressing
         // Pause during the hold must cancel the eventual automatic resume.
-        val holding = _state.value.waitingForPartner && playerState.hooked
-        _state.value = _state.value.copy(
+        val state = _state.value
+        val holding = state.waitingForPartner && playerState.hooked
+        val time = now()
+        playerSampleAtMs = time
+        // A page can report a transient pause on a resize before resuming.
+        // Explicit local and remote controls set the intent in recordControl.
+        if (!playerState.paused || !playerState.hooked || holding) {
+            pagePauseAtMs = null
+        } else if (!state.localPlayer.paused) {
+            pagePauseAtMs = time
+        }
+        _state.value = state.copy(
             localPlayer = if (holding) playerState.copy(paused = false) else playerState,
             waitingForPartner = holding,
+            manualMode = state.manualMode && !playerState.hooked,
         )
-        if (playerState.hooked && _state.value.manualMode) {
-            _state.value = _state.value.copy(manualMode = false)
-        }
+    }
+
+    // Agent ticks on the two phones rarely land at the same instant. Compare
+    // both positions at the same time to avoid correcting a sampling delay.
+    private fun sampledPosition(player: PlayerState, time: Long): Long {
+        val at = playerSampleAtMs ?: return player.positionMs
+        if (player.paused || player.stalled) return player.positionMs
+        val elapsed = (time - at).coerceIn(0L, SyncConstants.HEARTBEAT_INTERVAL_MS)
+        val end = player.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        return (player.positionMs + (elapsed * player.rate).toLong()).coerceIn(0L, end)
     }
 
     suspend fun createRoom(code: String): Result<Unit> {
@@ -164,6 +184,8 @@ class SyncEngine(
         clearPartnerWait()
         lastLocalControlAt = null
         lastPositionAtMs = null
+        playerSampleAtMs = null
+        pagePauseAtMs = null
         lastPlaying = false
         lastRate = 1f
         pendingNudge = false
@@ -201,6 +223,8 @@ class SyncEngine(
     private fun recordControl(positionMs: Long, playing: Boolean, local: Boolean) {
         clearPartnerWait()
         val time = now()
+        pagePauseAtMs = null
+        playerSampleAtMs = time
         if (local) lastLocalControlAt = time
         lastRoomPositionMs = positionMs
         lastPositionAtMs = time
@@ -316,17 +340,23 @@ class SyncEngine(
         heartbeatJob = scope.launch {
             while (isActive) {
                 delay(SyncConstants.HEARTBEAT_INTERVAL_MS)
+                val time = now()
                 val stall = partnerStallAtMs
-                if (stall != null && now() - stall >= SyncConstants.PRESENCE_TIMEOUT_MS) {
+                if (stall != null && time - stall >= SyncConstants.PRESENCE_TIMEOUT_MS) {
                     clearPartnerWait(resume = true)
                 }
                 // Never echo a local hold as a room pause.
                 if (_state.value.waitingForPartner) continue
+                val pause = pagePauseAtMs
+                if (pause != null && time - pause < SyncConstants.HEARTBEAT_INTERVAL_MS) continue
                 val p = _state.value.localPlayer
                 if (p.hooked) {
                     send(
                         MessageType.HEARTBEAT,
-                        Payload(pos = p.positionMs, playing = !p.paused, rate = p.rate, stalled = p.stalled && !p.paused),
+                        Payload(
+                            pos = sampledPosition(p, time), playing = !p.paused,
+                            rate = p.rate, stalled = p.stalled && !p.paused,
+                        ),
                     )
                 }
             }
@@ -340,10 +370,11 @@ class SyncEngine(
                 delay(1_000)
                 if (!_state.value.isConnected || _state.value.manualMode || partnerStallAtMs != null) continue
                 val atMs = lastPositionAtMs ?: continue
-                val expectedLocal = lastRoomPositionMs + if (lastPlaying) (now() - atMs) else 0L
+                val time = now()
+                val expectedLocal = lastRoomPositionMs + if (lastPlaying) ((time - atMs) * lastRate).toLong() else 0L
                 val current = _state.value.localPlayer
                 if (!current.hooked || current.stalled) continue
-                val correction = drift.evaluate(current.positionMs, expectedLocal, !current.paused, now())
+                val correction = drift.evaluate(sampledPosition(current, time), expectedLocal, !current.paused, time)
                 when (correction) {
                     Correction.None -> if (pendingNudge) {
                         player.send(PlayerCommand.SetRate(lastRate))
@@ -354,6 +385,7 @@ class SyncEngine(
                         pendingNudge = true
                     }
                     is Correction.Seek -> {
+                        if (pendingNudge) player.send(PlayerCommand.SetRate(lastRate))
                         player.send(PlayerCommand.SeekTo(correction.targetMs, lastPlaying))
                         pendingNudge = false
                     }
@@ -408,7 +440,7 @@ class SyncEngine(
             MessageType.STATE,
             Payload(
                 url = url,
-                pos = local.positionMs.takeIf { local.hooked && !local.stalled && !state.waitingForPartner },
+                pos = sampledPosition(local, now()).takeIf { local.hooked && !local.stalled && !state.waitingForPartner },
                 playing = !local.paused,
                 rate = local.rate,
                 stalled = local.stalled,
@@ -541,7 +573,8 @@ class SyncEngine(
             return
         }
         val playing = p.playing != false
-        clearPartnerWait(resume = playing, target = p.pos?.let { it + (receivedAt - sentAt) })
+        val target = p.pos?.let { it + if (playing) receivedAt - sentAt else 0L }
+        clearPartnerWait(resume = playing, target = target)
         if (_state.value.roomRole != RoomRole.Guest) return
         lastRoomPositionMs = p.pos ?: return
         lastPositionAtMs = sentAt
@@ -552,7 +585,12 @@ class SyncEngine(
     private fun clearPartnerWait(resume: Boolean = false, target: Long? = null) {
         partnerStallAtMs = null
         if (!_state.value.waitingForPartner) return
-        _state.value = _state.value.copy(waitingForPartner = false)
+        val current = _state.value.localPlayer
+        playerSampleAtMs = now()
+        _state.value = _state.value.copy(
+            waitingForPartner = false,
+            localPlayer = current.copy(paused = !resume, positionMs = target ?: current.positionMs),
+        )
         if (resume) {
             // A lost connection has no fresh position to extrapolate from.
             if (target == null) lastPositionAtMs = null

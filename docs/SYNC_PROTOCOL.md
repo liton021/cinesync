@@ -110,10 +110,12 @@ Expected position at local time `now`:
 
 ```
 expected = lastKnownPos
-         + (playing ? (roomNow() - lastKnownRoomTs) : 0)
+         + (playing ? (roomNow() - lastKnownRoomTs) * rate : 0)
 ```
 
-Drift = `actual - expected`.
+Drift = `actual - expected`. Both phones project a playing media sample forward
+to the comparison or heartbeat time by at most one heartbeat interval. This
+keeps staggered WebView ticks from looking like a difference in playback.
 
 | Drift | Action | Rationale |
 |---|---|---|
@@ -129,11 +131,15 @@ Nudge details:
 
 ## 6. Buffering contract
 
-- Any participant entering `waiting` sends `BUFFERING {stalled:true}`.
-- Receiver pauses and shows "waiting for partner".
-- On `playing`, sender sends `BUFFERING {stalled:false}` followed by `PLAY` with
-  its current position. Both resume from there.
-- Cooldown: ignore new stall reports for 1 s after recovery, to avoid flapping.
+- While playing, heartbeats report `stalled` when the media runs out of data.
+  Paused media and active seeks do not signal a stall.
+- The first stalled report suspends drift correction. A second consecutive
+  stalled report within the presence timeout lets the other player wait locally.
+- While waiting, suppress heartbeats to avoid echoing a pause. Resume locally
+  at the recovered partner's reported position, adjusted for network delay.
+  A new playback control takes priority. Leaving or losing the partner ends
+  the wait.
+- The window size, chat visibility and stream quality stay local to each phone.
 
 ## 7. Reconnect
 

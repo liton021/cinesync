@@ -37,8 +37,11 @@ portrait layout into a short window:
 - The system bars get out of the way and the video takes the full height.
 - The playback buttons sit in the middle. Drag the timeline along the bottom
   to seek. Controls fade after three seconds of playback. Tap to show them.
-- Chat starts closed. Open the side rail from the top bar. A half-written
-  message survives the toggle. Back closes chat, then returns to portrait.
+- Chat starts closed and opens on the left. New replies turn the chat icon
+  green and show a count even after playback controls fade. Back closes chat,
+  then returns to portrait. A half-written message survives the toggle.
+- Each phone can switch between fullscreen and portrait independently.
+  The player stays attached and keeps its playing or paused state.
 - If the site has its own fullscreen button, that works too: CineSync hands the
   whole window to the page and system Back closes it.
 - The screen stays awake while you are in a room, and the layout also works in
@@ -48,6 +51,18 @@ portrait layout into a short window:
 page first, tap **Go** or choose a quick link. Tap **Watch** to share the
 current page. Browsing uses a separate WebView, so closing the browser keeps
 your room's current video in place.
+
+## Streaming quality
+
+Each phone uses the video site's adaptive stream. For HLS.js players exposing
+the active `window.hls` instance and Video.js players exposing quality levels,
+CineSync can temporarily lower the bitrate ceiling when the buffer runs low.
+After the buffer recovers, the player can choose higher qualities again.
+Available resolutions depend on the source. Fixed-quality media keeps its
+original resolution.
+
+Brief buffering on one phone lets the other continue playing. If a stall
+persists, the other player waits and resumes when the stream recovers.
 
 ## What it explicitly does not do
 
@@ -93,9 +108,9 @@ If that file is absent the app still builds and runs, but cross-device rooms are
 
 ## Current status
 
-`v0.4.3` brings a phone-first layout, a persistent chat identity and synchronized
-play, pause and skip controls. Messages sent before this update may still appear
-on the left. Each [release](https://github.com/liton021/cinesync/releases/latest)
+`v0.4.4` keeps playback running through fullscreen changes and shows unread
+chat in landscape. Messages sent before `v0.4.3` may still appear on the left.
+Each [release](https://github.com/liton021/cinesync/releases/latest)
 has a standalone APK for ARM64, 32-bit ARM and x86_64.
 
 The frame-aware bridge depends on the installed Android System WebView supporting
