@@ -9,6 +9,7 @@ enum class ConnectionStatus { DISCONNECTED, CONNECTING, CONNECTED, RECONNECTING,
 
 sealed interface RoomEvent {
     data class Message(val message: SyncMessage) : RoomEvent
+    data class ChatHistory(val messages: List<SyncMessage>) : RoomEvent
     data class PartnerPresence(val present: Boolean) : RoomEvent
     data class Status(val status: ConnectionStatus, val detail: String? = null) : RoomEvent
     data class Failed(val reason: String) : RoomEvent

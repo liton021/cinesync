@@ -44,9 +44,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.liton.cinesync.sync.ChatMessage
 import com.liton.cinesync.sync.PlayerState
 import com.liton.cinesync.ui.ScreenShape
-import com.liton.cinesync.ui.components.ChatMessage
 import com.liton.cinesync.ui.components.ChatPanel
 import com.liton.cinesync.ui.components.PlaybackController
 import com.liton.cinesync.ui.theme.*

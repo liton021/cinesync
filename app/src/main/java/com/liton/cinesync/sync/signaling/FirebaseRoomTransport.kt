@@ -8,7 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,12 +24,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.UUID
 
 /**
  * Real relay transport backed by a Firebase Realtime Database.
@@ -52,6 +50,7 @@ import java.util.UUID
  */
 internal class FirebaseRoomTransport(
     context: Context,
+    private val clientId: String,
     private val nameProvider: () -> String = { "Movie fan" },
 ) : RoomTransport {
 
@@ -62,7 +61,6 @@ internal class FirebaseRoomTransport(
     private val baseUrl: String? by lazy { FirebaseConfig.databaseUrl(appContext) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val clientId: String = UUID.randomUUID().toString()
 
     private val _status = MutableStateFlow(ConnectionStatus.DISCONNECTED)
     override val status: StateFlow<ConnectionStatus> = _status.asStateFlow()
@@ -72,9 +70,6 @@ internal class FirebaseRoomTransport(
 
     private var roomCode: String? = null
 
-    // Chat lines fetched once when joining, so the panel opens with history
-    // instead of looking empty even though the database remembers everything.
-    private var history: List<SyncMessage> = emptyList()
     private var role: RoomRole = RoomRole.Guest
     private var presenceJob: Job? = null
 
@@ -100,7 +95,6 @@ internal class FirebaseRoomTransport(
             return@withContext Result.failure(IllegalStateException("Could not reach the relay"))
         }
         _status.value = ConnectionStatus.CONNECTED
-        history = loadChatHistory(code)
         startPresence(code)
         Result.success(Unit)
     }
@@ -122,7 +116,6 @@ internal class FirebaseRoomTransport(
                 return@withContext Result.failure(IllegalStateException("Room $code was not found"))
             }
             _status.value = ConnectionStatus.CONNECTED
-            history = loadChatHistory(code)
             startPresence(code)
             Result.success(Unit)
         }
@@ -141,11 +134,6 @@ internal class FirebaseRoomTransport(
             trySend(RoomEvent.Failed("No room is open"))
             close()
             return@channelFlow
-        }
-
-        if (history.isNotEmpty()) {
-            for (message in history) trySend(RoomEvent.Message(message))
-            history = emptyList()
         }
 
         while (isActive && !closed) {
@@ -169,14 +157,12 @@ internal class FirebaseRoomTransport(
         roomCode = null
         presenceJob?.cancel()
         presenceJob = null
-        scope.cancel()
         _status.value = ConnectionStatus.DISCONNECTED
         _partner.value = null
         if (code != null) {
-            // The scope is gone, so the presence delete gets its own daemon thread.
-            Thread({
+            scope.launch {
                 request("DELETE", "/rooms/$code/presence/$clientId.json", null)
-            }, "cinesync-presence-delete").apply { isDaemon = true }.start()
+            }
         }
     }
 
@@ -195,44 +181,8 @@ internal class FirebaseRoomTransport(
         }
     }
 
-    /** Last [HISTORY_LIMIT] chat messages, oldest first. Blocking, IO thread only. */
-    private fun loadChatHistory(code: String): List<SyncMessage> {
-        val base = baseUrl ?: return emptyList()
-        val query = "orderBy=%22%24key%22&limitToLast=$HISTORY_LIMIT"
-        val connection = try {
-            (URL("$base/rooms/$code/messages.json?$query").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                useCaches = false
-            }
-        } catch (e: Exception) {
-            return emptyList()
-        }
-        return try {
-            if (connection.responseCode !in 200..299) return emptyList()
-            val text = connection.inputStream.bufferedReader().use { it.readText() }
-            val root = json.parseToJsonElement(text).jsonObject
-            root.entries
-                .sortedBy { it.key }
-                .mapNotNull { entry ->
-                    try {
-                        json.decodeFromJsonElement(SyncMessage.serializer(), entry.value)
-                    } catch (e: Exception) {
-                        null
-                    }
-                }
-                .filter { it.type == MessageType.CHAT }
-        } catch (e: Exception) {
-            Log.w(TAG, "history load failed: ${e.message}")
-            emptyList()
-        } finally {
-            connection.disconnect()
-        }
-    }
-
     /** Blocking server-sent-events reader; call from a background thread. */
-    private fun streamMessages(code: String, onEvent: (RoomEvent) -> Unit) {
+    private suspend fun streamMessages(code: String, onEvent: (RoomEvent) -> Unit) {
         val base = baseUrl ?: return
         val url = URL("$base/rooms/$code/messages.json")
         val connection = (url.openConnection() as HttpURLConnection).apply {
@@ -250,8 +200,9 @@ internal class FirebaseRoomTransport(
             }
             val reader: BufferedReader = connection.inputStream.bufferedReader()
             var data = StringBuilder()
-            while (true) {
+            while (currentCoroutineContext().isActive) {
                 val line = reader.readLine() ?: break
+                if (!currentCoroutineContext().isActive) return
                 when {
                     line.isEmpty() -> {
                         handleEventPayload(data.toString(), onEvent)
@@ -279,12 +230,12 @@ internal class FirebaseRoomTransport(
         val path = root["path"]
         if (path !is JsonPrimitive) return
         val pathText = path.contentOrNull ?: return
-        // The first event of the stream is a snapshot of the whole node, and
-        // Realtime Database reports its path relative to the subscription ("/").
-        // Replaying it would fire last session's PLAY/SEEK at whoever just
-        // joined, so only live pushes are handled here. Chat history is fetched
-        // separately by loadChatHistory.
-        if (pathText == "/" || pathText.endsWith("/messages")) return
+        // Firebase sends this snapshot on join and reconnect. Only chat may
+        // be replayed. Old controls and presence belong to the last session.
+        if (pathText == "/" || pathText.endsWith("/messages")) {
+            onEvent(RoomEvent.ChatHistory(json.recentChats(root["data"] as? JsonObject)))
+            return
+        }
         val value = root["data"] ?: return
         if (value !is JsonObject) return
 
@@ -293,7 +244,7 @@ internal class FirebaseRoomTransport(
             emitMessage(node, onEvent)
             return
         }
-        // Initial snapshot of the whole messages node: push-id -> message.
+        // A live update may contain a batch of pushes.
         for (child in node.values) {
             if (child is JsonObject && child.jsonObject["from"] != null) {
                 emitMessage(child.jsonObject, onEvent)
@@ -356,6 +307,20 @@ internal class FirebaseRoomTransport(
         const val READ_TIMEOUT_MS = 10_000
         const val PRESENCE_INTERVAL_MS = 5_000L
         const val RETRY_DELAY_MS = 2_000L
-        const val HISTORY_LIMIT = 50
     }
+}
+
+/** Firebase push keys order messages across phones with different uptimes. */
+internal fun Json.recentChats(snapshot: JsonObject?): List<SyncMessage> {
+    if (snapshot == null) return emptyList()
+    return snapshot.entries.asSequence()
+        .filter { (_, node) -> node is JsonObject && node["type"] == JsonPrimitive("CHAT") }
+        .sortedByDescending { it.key }
+        .mapNotNull { (_, node) ->
+            runCatching { decodeFromJsonElement(SyncMessage.serializer(), node) }.getOrNull()
+        }
+        .filterNot { it.payload.text.isNullOrBlank() }
+        .take(50)
+        .toList()
+        .asReversed()
 }

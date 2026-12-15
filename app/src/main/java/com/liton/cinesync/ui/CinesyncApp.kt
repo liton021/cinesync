@@ -8,8 +8,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.liton.cinesync.data.AdBlockMode
-import com.liton.cinesync.data.Profile
-import com.liton.cinesync.data.RoomHistoryEntry
 import com.liton.cinesync.data.SettingsRepository
 import com.liton.cinesync.sync.PlayerCommand
 import com.liton.cinesync.sync.PlayerState
@@ -17,7 +15,6 @@ import com.liton.cinesync.sync.SyncEngine
 import com.liton.cinesync.sync.signaling.FirebaseConfig
 import com.liton.cinesync.sync.signaling.FirebaseRoomTransport
 import com.liton.cinesync.sync.signaling.RoomTransport
-import com.liton.cinesync.ui.components.ChatMessage
 import com.liton.cinesync.ui.screens.BrowserScreen
 import com.liton.cinesync.ui.screens.HomeScreen
 import com.liton.cinesync.ui.screens.NameSetupScreen
@@ -41,9 +38,8 @@ fun CinesyncApp() {
     val scope = rememberCoroutineScope()
     val settings = remember { SettingsRepository(appContext) }
 
-    // loaded == false means DataStore has not answered yet.
-    val profile by remember { settings.profile }
-        .collectAsStateWithLifecycle(initialValue = Profile(loaded = false, name = ""))
+    val profile = remember { settings.profile }
+        .collectAsStateWithLifecycle(initialValue = null).value ?: return
     val history by remember { settings.roomHistory }
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
@@ -62,9 +58,9 @@ fun CinesyncApp() {
     // Without it the app keeps the honest single-device behaviour.
     val relayConfigured = remember { FirebaseConfig.isConfigured(appContext) }
 
-    val engine = remember(displayName, relayConfigured) {
+    val engine = remember(profile, relayConfigured) {
         val transport: RoomTransport = if (relayConfigured) {
-            FirebaseRoomTransport(appContext) { displayName }
+            FirebaseRoomTransport(appContext, profile.participantId) { displayName }
         } else {
             LocalRoomTransport()
         }
@@ -72,6 +68,7 @@ fun CinesyncApp() {
             player = playerWebView,
             transport = transport,
             scope = scope,
+            participantId = profile.participantId,
             displayName = displayName,
         )
     }
@@ -103,11 +100,9 @@ fun CinesyncApp() {
     // one received from the partner drive the same UI state. Local writes only.
     var localContentUrl by remember { mutableStateOf<String?>(null) }
     val contentUrl = uiState.contentUrl ?: localContentUrl
-    val chatMessages = remember { mutableStateListOf<ChatMessage>() }
     // The chat draft outlives the panel, so hiding the landscape rail or
     // visiting the browser does not discard a half-typed message.
     var chatDraft by rememberSaveable { mutableStateOf("") }
-    var messageCounter by remember { mutableLongStateOf(0L) }
 
     // The in-page agent reports on media events only; when a site's own player is
     // used nothing arrives. Polling keeps the play/pause button's state fresh.
@@ -130,21 +125,6 @@ fun CinesyncApp() {
         }
     }
 
-    // Chat lines arriving from the partner are appended to the same list the
-    // local messages use, so the panel needs no separate remote state.
-    LaunchedEffect(engine) {
-        engine.incomingChat.collect { incoming ->
-            chatMessages.add(
-                ChatMessage(
-                    id = messageCounter++,
-                    text = incoming.text,
-                    mine = false,
-                    timestamp = System.currentTimeMillis(),
-                )
-            )
-        }
-    }
-
     val leaveRoom = {
         roomOrientationLock = null
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
@@ -154,7 +134,6 @@ fun CinesyncApp() {
         playerWebView.setCinemaMode(false)
         activeRoom = null
         localContentUrl = null
-        chatMessages.clear()
         chatDraft = ""
         screen = Screen.HOME
     }
@@ -217,7 +196,6 @@ fun CinesyncApp() {
     }
 
     // ── Name setup on first launch ────────────────────────────────────────
-    if (!profile.loaded) return
     if (profile.name.isEmpty()) {
         NameSetupScreen(onSave = { name ->
             scope.launch { settings.setDisplayName(name) }
@@ -292,7 +270,7 @@ fun CinesyncApp() {
                     playerState = uiState.localPlayer,
                     hasContent = contentUrl != null,
                     statusMessage = uiState.toast,
-                    chatMessages = chatMessages,
+                    chatMessages = uiState.chatMessages,
                     partnerPresent = uiState.partnerPresent,
                     partnerName = uiState.partnerName,
                     relayReady = relayConfigured,
@@ -304,17 +282,7 @@ fun CinesyncApp() {
                     onSeekBy = engine::seekBy,
                     chatDraft = chatDraft,
                     onChatDraftChange = { chatDraft = it },
-                    onSendChat = { text ->
-                        chatMessages.add(
-                            ChatMessage(
-                                id = messageCounter++,
-                                text = text,
-                                mine = true,
-                                timestamp = System.currentTimeMillis(),
-                            )
-                        )
-                        engine.sendChat(text)
-                    },
+                    onSendChat = engine::sendChat,
                 )
             }
         }

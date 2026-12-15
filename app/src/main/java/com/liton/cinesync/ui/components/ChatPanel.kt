@@ -16,14 +16,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.liton.cinesync.sync.ChatMessage
 import com.liton.cinesync.ui.theme.*
-
-data class ChatMessage(
-    val id: Long,
-    val text: String,
-    val mine: Boolean,
-    val timestamp: Long,
-)
 
 /**
  * The chat section that sits under the playback controller.

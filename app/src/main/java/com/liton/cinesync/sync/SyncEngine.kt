@@ -3,11 +3,8 @@ package com.liton.cinesync.sync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -27,6 +24,7 @@ data class SyncUiState(
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val localPlayer: PlayerState = PlayerState(),
     val partnerName: String? = null,
+    val chatMessages: List<ChatMessage> = emptyList(),
     val manualMode: Boolean = false,
     val toast: String? = null,
     /**
@@ -38,8 +36,7 @@ data class SyncUiState(
     val contentUrl: String? = null,
 )
 
-/** A chat line that arrived from the partner. */
-data class IncomingChat(val from: String, val text: String)
+data class ChatMessage(val id: String, val text: String, val mine: Boolean)
 
 /**
  * The playback coordinator. Both room participants have full control.
@@ -61,10 +58,7 @@ class SyncEngine(
     private val _state = MutableStateFlow(SyncUiState())
     val state: StateFlow<SyncUiState> = _state.asStateFlow()
 
-    /** Chat lines arriving from the partner, for the room UI to append. */
-    private val _incomingChat = MutableSharedFlow<IncomingChat>(extraBufferCapacity = 32)
-    val incomingChat: SharedFlow<IncomingChat> = _incomingChat.asSharedFlow()
-
+    private var receivedHistory = false
     private val clock = ClockSync()
     private val drift = DriftController()
     private val seenIds = LinkedHashSet<String>()
@@ -103,6 +97,8 @@ class SyncEngine(
         // A fresh room starts with no shared page: anything loaded in a
         // previous room was left behind when that room was left.
         resetPlayback()
+        receivedHistory = false
+        seenIds.clear()
         _state.value = SyncUiState(
             roomCode = code,
             roomRole = role,
@@ -221,7 +217,35 @@ class SyncEngine(
 
     fun sendChat(text: String) {
         val safe = text.trim().take(500)
-        if (safe.isNotEmpty()) scope.launch { send(MessageType.CHAT, Payload(text = safe)) }
+        if (safe.isEmpty()) return
+        val message = newMessage(MessageType.CHAT, Payload(text = safe), SyncMessage.newId("chat"))
+        appendChat(message)
+        scope.launch { transport.send(message) }
+    }
+
+    private fun SyncMessage.toChat(): ChatMessage? {
+        if (type != MessageType.CHAT) return null
+        val text = payload.text?.trim()?.take(500).orEmpty()
+        if (text.isEmpty()) return null
+        return ChatMessage(id = "$from:$id", text = text, mine = from == participantId)
+    }
+
+    private fun appendChat(message: SyncMessage) {
+        val line = message.toChat() ?: return
+        val current = _state.value.chatMessages
+        if (current.none { it.id == line.id }) {
+            _state.value = _state.value.copy(chatMessages = current + line)
+        }
+    }
+
+    private fun restoreChat(messages: List<SyncMessage>) {
+        val history = messages.mapNotNull { it.toChat() }
+        val current = _state.value.chatMessages
+        // A local send may precede the initial snapshot. On reconnect, only
+        // append missed messages and keep the earlier conversation in place.
+        val combined = if (receivedHistory) current + history else history + current
+        _state.value = _state.value.copy(chatMessages = combined.distinctBy { it.id })
+        receivedHistory = true
     }
 
     fun setManualMode(enabled: Boolean) {
@@ -323,15 +347,16 @@ class SyncEngine(
         return sentAt.takeIf { receivedAt - it in 0L..SyncConstants.PRESENCE_TIMEOUT_MS } ?: receivedAt
     }
 
+    private fun newMessage(type: MessageType, payload: Payload, id: String) = SyncMessage(
+        id = id,
+        from = participantId,
+        type = type,
+        roomTs = if (hasRoomClock()) clock.localToRoom(now()) else 0L,
+        payload = payload,
+    )
+
     private suspend fun send(type: MessageType, payload: Payload = Payload(), id: String = SyncMessage.newId("msg")) {
-        val msg = SyncMessage(
-            id = id,
-            from = participantId,
-            type = type,
-            roomTs = if (hasRoomClock()) clock.localToRoom(now()) else 0L,
-            payload = payload,
-        )
-        transport.send(msg)
+        transport.send(newMessage(type, payload, id))
     }
 
     private suspend fun sendState() {
@@ -352,6 +377,7 @@ class SyncEngine(
 
     private fun CoroutineScope.handleEvent(event: RoomEvent) {
         when (event) {
+            is RoomEvent.ChatHistory -> restoreChat(event.messages)
             is RoomEvent.Message -> handleMessage(event.message)
             is RoomEvent.PartnerPresence -> _state.value = _state.value.copy(partnerPresent = event.present)
             is RoomEvent.Status -> _state.value = _state.value.copy(
@@ -365,8 +391,7 @@ class SyncEngine(
     // A relay POST can take longer than the next button press. Launch replies
     // as children of the room collector so it can keep applying controls.
     private fun CoroutineScope.handleMessage(msg: SyncMessage) {
-        if (msg.from == participantId || msg.id in seenIds) return
-        seenIds.add(msg.id)
+        if (msg.from == participantId || !seenIds.add("${msg.from}:${msg.id}")) return
         while (seenIds.size > 256) seenIds.remove(seenIds.first())
         val p = msg.payload
 
@@ -456,12 +481,7 @@ class SyncEngine(
                 clock.onReplyArrived(msg.id, p.t1 ?: return, p.t2 ?: return, t3)
             }
             MessageType.AGENT_MISSING -> _state.value = _state.value.copy(manualMode = true)
-            MessageType.CHAT -> {
-                val text = p.text?.trim()?.take(500).orEmpty()
-                if (text.isNotEmpty()) {
-                    _incomingChat.tryEmit(IncomingChat(_state.value.partnerName ?: "Partner", text))
-                }
-            }
+            MessageType.CHAT -> appendChat(msg)
             MessageType.AGENT_READY, MessageType.SYNC_SUGGEST, MessageType.FOLLOW -> Unit
         }
     }
