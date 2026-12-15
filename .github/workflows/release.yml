@@ -131,6 +131,9 @@ jobs:
           name: CineSync ${{ env.RELEASE_TAG }}
           body: |
             ## What's new
+            - Playback keeps running when you return to portrait. The site's player keeps a stable playback area and only the on-screen picture is resized.
+            - A delayed sync report can no longer undo Play on the other phone.
+            - If a responsive site interrupts playback just after Play or rotation, the app retries locally up to three times at the same position. A deliberate Pause always wins.
             - Switch between portrait and fullscreen independently on each phone. Back keeps your video playing or paused as you left it.
             - Landscape chat opens on the left. New replies turn the chat icon green and show a count even while playback controls are hidden.
             - Brief buffering stays local. If a longer interruption makes the other player wait, it resumes when the stream recovers.
