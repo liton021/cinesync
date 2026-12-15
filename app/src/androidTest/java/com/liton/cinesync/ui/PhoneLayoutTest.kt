@@ -6,12 +6,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import com.liton.cinesync.data.AdBlockMode
 import com.liton.cinesync.data.RoomHistoryEntry
 import com.liton.cinesync.sync.ChatMessage
 import com.liton.cinesync.sync.PlayerState
+import com.liton.cinesync.ui.screens.BrowserScreen
 import com.liton.cinesync.ui.screens.HomeScreen
 import com.liton.cinesync.ui.screens.NameSetupScreen
 import com.liton.cinesync.ui.screens.RoomScreen
+import com.liton.cinesync.ui.screens.SettingsScreen
 import com.liton.cinesync.ui.theme.CinesyncTheme
 import com.liton.cinesync.web.PlayerWebView
 import org.junit.Assert.assertEquals
@@ -104,5 +107,37 @@ class PhoneLayoutTest {
         capture("typing")
         compose.onNodeWithContentDescription("Send").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("Ready!", sent) }
+    }
+
+    @Test fun openPastedLinkInRoom() {
+        var opened = ""
+        compose.setContent {
+            val context = LocalContext.current
+            val browser = remember { PlayerWebView(context).apply { loadBlank() } }
+            DisposableEffect(browser) { onDispose { browser.destroy() } }
+            CinesyncTheme { BrowserScreen(browser, "", {}, { opened = it }) }
+        }
+        capture("browser")
+        val action = compose.onNodeWithText("Open in room")
+        action.assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextInput("example.org/movie")
+        action.performClick()
+        compose.runOnIdle { assertEquals("https://example.org/movie", opened) }
+    }
+
+    @Test fun renameRequiresANonemptyName() {
+        var saved = ""
+        compose.setContent {
+            CinesyncTheme { SettingsScreen("Nadia", AdBlockMode.BUILT_IN, {}, { saved = it }, {}) }
+        }
+        capture("settings")
+        compose.onNodeWithContentDescription("Edit display name").performClick()
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextClearance()
+        val action = compose.onNodeWithText("Save changes")
+        action.assertIsNotEnabled()
+        field.performTextInput("Alex")
+        action.performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("Alex", saved) }
     }
 }
