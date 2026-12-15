@@ -6,6 +6,7 @@ import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -163,8 +164,15 @@ class PhoneLayoutTest {
         control("Back 10 seconds").performClick()
         compose.onNodeWithText("13:41").assertIsDisplayed()
         capture("fullscreen")
-        control("Video position").performTouchInput { swipeRight() }
-        compose.runOnIdle { check(seeks.size == 1 && seeks.single() > 821_000 && paused) }
+        // Drive the slider through its accessibility action: the touch gesture
+        // is the same release-to-seek path, without depending on emulator drag
+        // timing.
+        control("Video position").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        compose.runOnIdle {
+            check(seeks.size == 1 && seeks.single() == 3_042_500L && paused) {
+                "seeks=$seeks paused=$paused"
+            }
+        }
         control("Show chat").performClick()
         compose.onNodeWithText("Room chat").assertIsDisplayed()
         control("Play").performClick()
