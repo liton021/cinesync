@@ -5,6 +5,11 @@ on:
     branches: [ main ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      preview:
+        description: Build preview APKs after testing
+        type: boolean
+        default: true
 
 jobs:
   build:
@@ -38,9 +43,12 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
       - name: Assemble optimized per-ABI preview APKs
-        run: ./gradlew :app:assemblePreview -Pcinesync.splitsOnly --stacktrace --no-daemon
+        id: preview
+        if: github.event_name == 'pull_request' || inputs.preview
+        run: ./gradlew :app:assemblePreview --stacktrace --no-daemon
 
       - name: Verify APK signatures and architectures
+        if: steps.preview.outcome == 'success'
         run: |
           tools="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/34.0.0"
           for abi in arm64-v8a armeabi-v7a x86_64; do
@@ -60,6 +68,7 @@ jobs:
           done
 
       - name: Upload ARM64 APK
+        if: steps.preview.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           path: app/build/outputs/apk/preview/app-arm64-v8a-preview.apk
@@ -67,6 +76,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload 32-bit ARM APK
+        if: steps.preview.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           path: app/build/outputs/apk/preview/app-armeabi-v7a-preview.apk
@@ -74,6 +84,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload x86_64 APK
+        if: steps.preview.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           path: app/build/outputs/apk/preview/app-x86_64-preview.apk

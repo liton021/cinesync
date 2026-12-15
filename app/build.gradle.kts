@@ -20,15 +20,15 @@ android {
         applicationId = "com.liton.cinesync"
         minSdk = 26
         targetSdk = 34
-        versionCode = 18
-        versionName = "0.4.2"
+        versionCode = 19
+        versionName = "0.4.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // CI previews only need the individual architecture downloads.
+    // One standalone APK per architecture for previews and releases.
     // Most modern phones are arm64-v8a. Old ones are armeabi-v7a.
     // x86_64 is for emulators.
     // ─────────────────────────────────────────────────────────────────────
@@ -37,7 +37,7 @@ android {
             isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = !providers.gradleProperty("cinesync.splitsOnly").isPresent
+            isUniversalApk = false
         }
     }
 
