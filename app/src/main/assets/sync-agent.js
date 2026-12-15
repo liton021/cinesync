@@ -124,7 +124,8 @@
       report('tick', false);
     }, true);
 
-    report('hook', true);
+    // Let scan() select the primary and immediately publish its position.
+    post('hook', { hooks: hooked.length });
   }
 
   function clearCinemaModeStyle() {
@@ -312,12 +313,14 @@
 
     seekTo: function (ms, resume) {
       withMedia(function (el) {
+        if (!resume && !el.paused) el.pause();
         el.currentTime = Math.max(0, ms / 1000);
         if (resume) {
           ensureAudible(el);
           var p = el.play();
           if (p && p.catch) p.catch(function () {});
         }
+        report('state', true);
       });
     },
 

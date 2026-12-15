@@ -174,7 +174,9 @@ fun CinesyncApp() {
         }
     }
 
-    DisposableEffect(playerWebView, browserWebView) {
+    // Loading or renaming the profile replaces the engine. Keep the player
+    // reporting to the same engine that the room controls use.
+    DisposableEffect(playerWebView, engine) {
         playerWebView.setAgentListener(object : AgentEventListener {
             override fun onPlayerState(state: PlayerState) = engine.setPlayerState(state)
             override fun onAgentReady(hooks: Int) = Unit
@@ -193,6 +195,10 @@ fun CinesyncApp() {
             )
             override fun onAgentLog(level: String, message: String) = Unit
         })
+        onDispose { playerWebView.setAgentListener(null) }
+    }
+
+    DisposableEffect(playerWebView, browserWebView) {
         browserWebView.setAgentListener(object : AgentEventListener {
             override fun onPlayerState(state: PlayerState) = Unit
             override fun onAgentReady(hooks: Int) = Unit
@@ -204,7 +210,6 @@ fun CinesyncApp() {
             override fun onAgentLog(level: String, message: String) = Unit
         })
         onDispose {
-            playerWebView.setAgentListener(null)
             browserWebView.setAgentListener(null)
             playerWebView.destroy()
             browserWebView.destroy()
@@ -295,16 +300,8 @@ fun CinesyncApp() {
                     onOrientationLockChange = { roomOrientationLock = it },
                     onBack = leaveRoom,
                     onOpenBrowser = { screen = Screen.BROWSER },
-                    onTogglePlay = {
-                        val state = uiState.localPlayer
-                        if (state.paused) engine.onLocalPlay(state.positionMs)
-                        else engine.onLocalPause(state.positionMs)
-                    },
-                    onSeekBy = { deltaMs ->
-                        val state = uiState.localPlayer
-                        val target = (state.positionMs + deltaMs).coerceAtLeast(0L)
-                        engine.onLocalSeek(target, !state.paused)
-                    },
+                    onTogglePlay = engine::togglePlayback,
+                    onSeekBy = engine::seekBy,
                     chatDraft = chatDraft,
                     onChatDraftChange = { chatDraft = it },
                     onSendChat = { text ->

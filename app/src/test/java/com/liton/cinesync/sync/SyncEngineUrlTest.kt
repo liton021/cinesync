@@ -140,6 +140,7 @@ class SyncEngineUrlTest {
         rig.engine.createRoom("ABCDEF")
         rig.engine.loadUrl("https://host.example/movie")
         assertEquals("https://host.example/movie", rig.engine.state.value.contentUrl)
+        rig.engine.setPlayerState(PlayerState(hooked = true, positionMs = 0L))
 
         // A partner joins later: the host pushes its own state on HELLO.
         rig.transport.deliver(message("partner", MessageType.HELLO, Payload(name = "Guest"), id = "hello"))
