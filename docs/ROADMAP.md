@@ -75,7 +75,7 @@ room reads and writes for testing only.
 - [ ] Two-phone check of the landscape room (controller overlay, chat rail,
       page fullscreen, rotation while playing).
 
-## v0.4.2 — Shared link sync (current)
+## v0.4.2 — Shared link sync
 
 - [x] `SyncEngine` owns the room's current link, so a pick on one phone updates
       the same state the other phone's UI reads (placeholder, state polling,
@@ -86,11 +86,19 @@ room reads and writes for testing only.
       instead of only asking, so a late joiner is never left without the link.
 - [ ] Two-phone verification of link sync.
 
+## v0.4.3 — Mobile redesign and room history (current)
+
+- [x] Original cinema artwork, phone onboarding, code sharing and a link picker.
+- [x] Chat ownership survives rejoining, restarting and changing the display name.
+- [x] Restore the last 50 chat messages independently of playback traffic.
+- [x] Keep play, pause and skips at the current video position across phones.
+- [x] Fullscreen transport controls and a shared timeline with optional chat.
+- [x] Publish architecture-specific APKs with checksums.
+
 ## v0.5.0 — Comfortable
 
 - [ ] Voice chat (WebRTC audio)
 - [ ] Manual countdown-sync UI for sites that block injection
-- [ ] Fullscreen and orientation polish
 - [ ] Playback rate control
 - [ ] Presence timeout on the relay (presence nodes are written but never expired)
 

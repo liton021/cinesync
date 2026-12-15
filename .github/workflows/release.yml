@@ -96,6 +96,7 @@ jobs:
           body: |
             ## What's new
             - A new mobile design with original cinema artwork, clearer controls and quick access to recent rooms.
+            - Fullscreen starts with the picture filling the player and chat tucked away. Tap for centered playback controls, drag the timeline to seek, or open chat from the top bar. Back returns to your room.
             - Share a room code from the player. Paste a video link to open it directly or browse a site first.
             - Chat shows who sent each new message and keeps the composer within reach while you watch.
             - Your new messages stay on the right when you rejoin a room, reopen CineSync or change your display name.
