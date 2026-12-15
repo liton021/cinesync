@@ -530,13 +530,12 @@ class PlayerWebView @JvmOverloads constructor(
         ByteArrayInputStream(ByteArray(0)),
     )
 
-    private fun normalizeUrl(input: String): String? {
+    internal fun normalizeUrl(input: String): String? {
         val trimmed = input.trim().take(4_096)
-        if (trimmed.isEmpty()) return null
-        val candidate = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed
-            else "https://$trimmed"
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        val candidate = if ("://" in trimmed) trimmed else "https://$trimmed"
         return try {
-            val uri = Uri.parse(candidate)
+            val uri = Uri.parse(candidate).normalizeScheme()
             if (uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) uri.toString() else null
         } catch (_: Exception) { null }
     }

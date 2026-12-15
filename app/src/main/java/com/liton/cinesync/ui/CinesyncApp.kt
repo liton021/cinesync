@@ -8,8 +8,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.liton.cinesync.data.AdBlockMode
-import com.liton.cinesync.data.Profile
-import com.liton.cinesync.data.RoomHistoryEntry
 import com.liton.cinesync.data.SettingsRepository
 import com.liton.cinesync.sync.PlayerCommand
 import com.liton.cinesync.sync.PlayerState
@@ -17,7 +15,6 @@ import com.liton.cinesync.sync.SyncEngine
 import com.liton.cinesync.sync.signaling.FirebaseConfig
 import com.liton.cinesync.sync.signaling.FirebaseRoomTransport
 import com.liton.cinesync.sync.signaling.RoomTransport
-import com.liton.cinesync.ui.components.ChatMessage
 import com.liton.cinesync.ui.screens.BrowserScreen
 import com.liton.cinesync.ui.screens.HomeScreen
 import com.liton.cinesync.ui.screens.NameSetupScreen
@@ -31,8 +28,6 @@ import kotlinx.coroutines.launch
 
 private enum class Screen { HOME, SETTINGS, ROOM, BROWSER }
 
-private data class ActiveRoom(val code: String, val isHost: Boolean)
-
 @Composable
 fun CinesyncApp() {
     val context = LocalContext.current
@@ -41,9 +36,8 @@ fun CinesyncApp() {
     val scope = rememberCoroutineScope()
     val settings = remember { SettingsRepository(appContext) }
 
-    // loaded == false means DataStore has not answered yet.
-    val profile by remember { settings.profile }
-        .collectAsStateWithLifecycle(initialValue = Profile(loaded = false, name = ""))
+    val profile = remember { settings.profile }
+        .collectAsStateWithLifecycle(initialValue = null).value ?: return
     val history by remember { settings.roomHistory }
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
@@ -62,9 +56,9 @@ fun CinesyncApp() {
     // Without it the app keeps the honest single-device behaviour.
     val relayConfigured = remember { FirebaseConfig.isConfigured(appContext) }
 
-    val engine = remember(displayName, relayConfigured) {
+    val engine = remember(profile, relayConfigured) {
         val transport: RoomTransport = if (relayConfigured) {
-            FirebaseRoomTransport(appContext) { displayName }
+            FirebaseRoomTransport(appContext, profile.participantId) { displayName }
         } else {
             LocalRoomTransport()
         }
@@ -72,6 +66,7 @@ fun CinesyncApp() {
             player = playerWebView,
             transport = transport,
             scope = scope,
+            participantId = profile.participantId,
             displayName = displayName,
         )
     }
@@ -95,7 +90,6 @@ fun CinesyncApp() {
     }
 
     var screen by remember { mutableStateOf(Screen.HOME) }
-    var activeRoom by remember { mutableStateOf<ActiveRoom?>(null) }
     // The room's zoom choice lives here so it survives a trip to the browser
     // and is cleared when the room is left.
     var roomOrientationLock by remember { mutableStateOf<Int?>(null) }
@@ -103,11 +97,9 @@ fun CinesyncApp() {
     // one received from the partner drive the same UI state. Local writes only.
     var localContentUrl by remember { mutableStateOf<String?>(null) }
     val contentUrl = uiState.contentUrl ?: localContentUrl
-    val chatMessages = remember { mutableStateListOf<ChatMessage>() }
     // The chat draft outlives the panel, so hiding the landscape rail or
     // visiting the browser does not discard a half-typed message.
     var chatDraft by rememberSaveable { mutableStateOf("") }
-    var messageCounter by remember { mutableLongStateOf(0L) }
 
     // The in-page agent reports on media events only; when a site's own player is
     // used nothing arrives. Polling keeps the play/pause button's state fresh.
@@ -130,21 +122,6 @@ fun CinesyncApp() {
         }
     }
 
-    // Chat lines arriving from the partner are appended to the same list the
-    // local messages use, so the panel needs no separate remote state.
-    LaunchedEffect(engine) {
-        engine.incomingChat.collect { incoming ->
-            chatMessages.add(
-                ChatMessage(
-                    id = messageCounter++,
-                    text = incoming.text,
-                    mine = false,
-                    timestamp = System.currentTimeMillis(),
-                )
-            )
-        }
-    }
-
     val leaveRoom = {
         roomOrientationLock = null
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
@@ -152,9 +129,7 @@ fun CinesyncApp() {
         engine.leave()
         playerWebView.setSiteVolumeMax(false)
         playerWebView.setCinemaMode(false)
-        activeRoom = null
         localContentUrl = null
-        chatMessages.clear()
         chatDraft = ""
         screen = Screen.HOME
     }
@@ -174,7 +149,9 @@ fun CinesyncApp() {
         }
     }
 
-    DisposableEffect(playerWebView, browserWebView) {
+    // Loading or renaming the profile replaces the engine. Keep the player
+    // reporting to the same engine that the room controls use.
+    DisposableEffect(playerWebView, engine) {
         playerWebView.setAgentListener(object : AgentEventListener {
             override fun onPlayerState(state: PlayerState) = engine.setPlayerState(state)
             override fun onAgentReady(hooks: Int) = Unit
@@ -193,6 +170,10 @@ fun CinesyncApp() {
             )
             override fun onAgentLog(level: String, message: String) = Unit
         })
+        onDispose { playerWebView.setAgentListener(null) }
+    }
+
+    DisposableEffect(playerWebView, browserWebView) {
         browserWebView.setAgentListener(object : AgentEventListener {
             override fun onPlayerState(state: PlayerState) = Unit
             override fun onAgentReady(hooks: Int) = Unit
@@ -204,7 +185,6 @@ fun CinesyncApp() {
             override fun onAgentLog(level: String, message: String) = Unit
         })
         onDispose {
-            playerWebView.setAgentListener(null)
             browserWebView.setAgentListener(null)
             playerWebView.destroy()
             browserWebView.destroy()
@@ -212,7 +192,6 @@ fun CinesyncApp() {
     }
 
     // ── Name setup on first launch ────────────────────────────────────────
-    if (!profile.loaded) return
     if (profile.name.isEmpty()) {
         NameSetupScreen(onSave = { name ->
             scope.launch { settings.setDisplayName(name) }
@@ -225,35 +204,10 @@ fun CinesyncApp() {
             displayName = profile.name,
             history = history,
             onOpenSettings = { screen = Screen.SETTINGS },
-            onCreateRoom = {
-                val code = generateRoomCode()
-                scope.launch {
-                    engine.createRoom(code)
-                    settings.recordRoom(code, wasHost = true)
-                    activeRoom = ActiveRoom(code, isHost = true)
-                    localContentUrl = null
-                    screen = Screen.ROOM
-                }
-            },
-            onJoinRoom = { code ->
-                if (code.isNotBlank()) {
-                    scope.launch {
-                        engine.joinRoom(code)
-                        settings.recordRoom(code, wasHost = false)
-                        activeRoom = ActiveRoom(code, isHost = false)
-                        localContentUrl = null
-                        screen = Screen.ROOM
-                    }
-                }
-            },
-            onOpenHistoryRoom = { entry: RoomHistoryEntry ->
-                scope.launch {
-                    if (entry.wasHost) {
-                        engine.createRoom(entry.code)
-                    } else {
-                        engine.joinRoom(entry.code)
-                    }
-                    activeRoom = ActiveRoom(entry.code, entry.wasHost)
+            onOpenRoom = { code, asHost ->
+                val result = if (asHost) engine.createRoom(code) else engine.joinRoom(code)
+                result.onSuccess {
+                    settings.recordRoom(code, wasHost = asHost)
                     localContentUrl = null
                     screen = Screen.ROOM
                 }
@@ -277,17 +231,14 @@ fun CinesyncApp() {
         )
 
         Screen.ROOM -> {
-            val room = activeRoom
-            if (room == null) {
-                screen = Screen.HOME
-            } else {
+            uiState.roomCode?.let { code ->
                 RoomScreen(
-                    roomCode = room.code,
+                    roomCode = code,
                     webView = playerWebView,
                     playerState = uiState.localPlayer,
                     hasContent = contentUrl != null,
                     statusMessage = uiState.toast,
-                    chatMessages = chatMessages,
+                    chatMessages = uiState.chatMessages,
                     partnerPresent = uiState.partnerPresent,
                     partnerName = uiState.partnerName,
                     relayReady = relayConfigured,
@@ -295,29 +246,12 @@ fun CinesyncApp() {
                     onOrientationLockChange = { roomOrientationLock = it },
                     onBack = leaveRoom,
                     onOpenBrowser = { screen = Screen.BROWSER },
-                    onTogglePlay = {
-                        val state = uiState.localPlayer
-                        if (state.paused) engine.onLocalPlay(state.positionMs)
-                        else engine.onLocalPause(state.positionMs)
-                    },
-                    onSeekBy = { deltaMs ->
-                        val state = uiState.localPlayer
-                        val target = (state.positionMs + deltaMs).coerceAtLeast(0L)
-                        engine.onLocalSeek(target, !state.paused)
-                    },
+                    onTogglePlay = engine::togglePlayback,
+                    onSeekBy = engine::seekBy,
+                    onSeekTo = engine::seekTo,
                     chatDraft = chatDraft,
                     onChatDraftChange = { chatDraft = it },
-                    onSendChat = { text ->
-                        chatMessages.add(
-                            ChatMessage(
-                                id = messageCounter++,
-                                text = text,
-                                mine = true,
-                                timestamp = System.currentTimeMillis(),
-                            )
-                        )
-                        engine.sendChat(text)
-                    },
+                    onSendChat = engine::sendChat,
                 )
             }
         }
@@ -335,10 +269,4 @@ fun CinesyncApp() {
             },
         )
     }
-}
-
-/** 6 characters from an unambiguous alphabet (no 0/O or 1/I confusion). */
-private fun generateRoomCode(): String {
-    val alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-    return (1..6).map { alphabet.random() }.joinToString("")
 }

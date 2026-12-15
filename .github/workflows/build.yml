@@ -5,6 +5,15 @@ on:
     branches: [ main ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      preview:
+        description: Build preview APKs after testing
+        type: boolean
+        default: true
+      phone:
+        description: Run the phone UI tests and capture screenshots
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -37,8 +46,22 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
-      - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
+      - name: Assemble optimized per-ABI preview APKs
+        id: preview
+        if: github.event_name == 'pull_request' || inputs.preview
+        run: ./gradlew :app:assemblePreview --stacktrace --no-daemon
+
+      - name: Verify APK signatures and architectures
+        if: steps.preview.outcome == 'success'
+        run: |
+          tools="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/34.0.0"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            apk="app/build/outputs/apk/preview/app-$abi-preview.apk"
+            "$tools/apksigner" verify "$apk"
+            actual=$(unzip -Z1 "$apk" | awk -F/ '/^lib\// {print $2}' | sort -u)
+            test "$actual" = "$abi"
+            stat --format='%n %s bytes' "$apk"
+          done
 
       - name: Dump unit test results on failure
         if: failure()
@@ -48,9 +71,73 @@ jobs:
             sed -n '1,40p' "$f" || true
           done
 
-      - name: Upload debug APKs
-        uses: actions/upload-artifact@v4
+      - name: Upload ARM64 APK
+        if: steps.preview.outcome == 'success'
+        uses: actions/upload-artifact@v7
         with:
-          name: cinesync-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/preview/app-arm64-v8a-preview.apk
+          archive: false
           if-no-files-found: error
+
+      - name: Upload 32-bit ARM APK
+        if: steps.preview.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: app/build/outputs/apk/preview/app-armeabi-v7a-preview.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload x86_64 APK
+        if: steps.preview.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: app/build/outputs/apk/preview/app-x86_64-preview.apk
+          archive: false
+          if-no-files-found: error
+
+  phone:
+    if: inputs.phone
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Assemble debug app and instrumentation tests
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace --no-daemon
+      - name: Enable emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 34
+          # ATD images strip the apps and services a UI test never touches,
+          # which keeps the emulator responsive on a shared CI runner.
+          target: google_atd
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -no-snapshot -camera-back none -no-metrics
+          script: |
+            free -h
+            adb shell wm size 720x1600
+            adb shell wm density 320
+            adb shell settings put secure show_ime_with_hard_keyboard 1
+            adb install -t app/build/outputs/apk/debug/app-x86_64-debug.apk
+            adb install -t $(find app/build/outputs/apk/androidTest/debug -name '*.apk' | head -1)
+            adb shell am instrument -w -r com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-results.txt
+            adb logcat -d -b crash -t 200 > phone-crash.txt || true
+            adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots || (timeout 60s adb wait-for-device && adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots) || echo '::warning::Screenshot transfer failed'
+            grep -Eq '^OK \([1-9][0-9]* tests?\)' phone-results.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: phone-screenshots
+          path: |
+            screenshots
+            phone-results.txt
+            phone-crash.txt
+          if-no-files-found: warn

@@ -20,15 +20,15 @@ android {
         applicationId = "com.liton.cinesync"
         minSdk = 26
         targetSdk = 34
-        versionCode = 18
-        versionName = "0.4.2"
+        versionCode = 19
+        versionName = "0.4.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // ABI splits: one small APK per CPU architecture, plus a universal one.
+    // One standalone APK per architecture for previews and releases.
     // Most modern phones are arm64-v8a. Old ones are armeabi-v7a.
     // x86_64 is for emulators.
     // ─────────────────────────────────────────────────────────────────────
@@ -37,7 +37,7 @@ android {
             isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
+            isUniversalApk = false
         }
     }
 
@@ -72,6 +72,14 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
+        }
+        create("preview") {
+            // Use release shrinking while keeping test installs separate.
+            initWith(getByName("release"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
     }
 
@@ -114,6 +122,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

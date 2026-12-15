@@ -157,17 +157,10 @@ object UpdateChecker {
     }
 
     private fun pickAsset(assets: List<AssetDto>): AssetDto? {
-        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
-        val preferred = when {
-            abi.contains("arm64") -> "arm64-v8a"
-            abi.contains("armeabi") -> "armeabi-v7a"
-            abi.contains("x86_64") -> "x86_64"
-            else -> "universal"
+        for (abi in android.os.Build.SUPPORTED_ABIS) {
+            assets.firstOrNull { it.name == "cinesync-$abi.apk" }?.let { return it }
         }
-        val apks = assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
-        return apks.firstOrNull { it.name.contains(preferred, ignoreCase = true) }
-            ?: apks.firstOrNull { it.name.contains("universal", ignoreCase = true) }
-            ?: apks.firstOrNull()
+        return assets.firstOrNull { it.name == "cinesync-universal.apk" }
     }
 
     private fun isNewer(candidate: String, current: String): Boolean {

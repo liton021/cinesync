@@ -1,265 +1,200 @@
 package com.liton.cinesync.ui.screens
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.liton.cinesync.R
 import com.liton.cinesync.data.RoomHistoryEntry
+import com.liton.cinesync.sync.SyncConstants
+import com.liton.cinesync.ui.components.*
 import com.liton.cinesync.ui.theme.*
+import kotlinx.coroutines.launch
 
-/**
- * Home screen.
- *
- *  - Settings button in the top-right corner.
- *  - Create a new room / join someone else's room.
- *  - A history section with the last 3 rooms this device was in.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     displayName: String,
     history: List<RoomHistoryEntry>,
     onOpenSettings: () -> Unit,
-    onCreateRoom: () -> Unit,
-    onJoinRoom: (String) -> Unit,
-    onOpenHistoryRoom: (RoomHistoryEntry) -> Unit,
+    onOpenRoom: suspend (code: String, asHost: Boolean) -> Result<Unit>,
 ) {
-    var showJoinDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var joining by rememberSaveable { mutableStateOf(false) }
+    var opening by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val busy = opening != null
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp),
-        ) {
-            // ── Top bar: title on the left, settings on the right ───────────
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 18.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "CINESYNC",
-                        style = CineType.Display,
-                        color = TextPrimary,
-                    )
-                    Text(
-                        text = "Hi ${displayName.ifBlank { "there" }}",
-                        style = CineType.Caption,
-                        color = TextSecondary,
-                    )
-                }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Settings",
-                        tint = TextSecondary,
-                    )
-                }
+    fun open(code: String, host: Boolean) {
+        if (opening != null) return
+        opening = code
+        error = null
+        scope.launch {
+            onOpenRoom(code, host).onFailure {
+                error = if (host) "Couldn’t create the room. Check your connection and try again."
+                else "Couldn’t join $code. Check your code and connection."
             }
-
-            Spacer(Modifier.height(18.dp))
-
-            // ── Create / Join ───────────────────────────────────────────────
-            Button(
-                onClick = onCreateRoom,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Violet),
-            ) {
-                Text(
-                    text = "Create Room",
-                    color = Ink,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            OutlinedButton(
-                onClick = { showJoinDialog = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, Violet),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Violet),
-            ) {
-                Text(
-                    text = "Join Room",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                )
-            }
-
-            Spacer(Modifier.height(28.dp))
-
-            // ── Recent rooms ────────────────────────────────────────────────
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.History,
-                    contentDescription = null,
-                    tint = TextDisabled,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "RECENT ROOMS",
-                    style = CineType.Caption,
-                    color = TextDisabled,
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            if (history.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(InkRaised)
-                        .padding(20.dp),
-                ) {
-                    Text(
-                        text = "Rooms you create or join will show up here.",
-                        style = CineType.Body,
-                        color = TextDisabled,
-                    )
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    history.forEach { entry ->
-                        RecentRoomRow(entry = entry, onClick = { onOpenHistoryRoom(entry) })
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
+            opening = null
         }
     }
 
-    if (showJoinDialog) {
-        JoinRoomDialog(
-            onDismiss = { showJoinDialog = false },
-            onJoin = { code ->
-                showJoinDialog = false
-                onJoinRoom(code)
-            },
+    CinemaLayout(onOpenSettings, enabled = !busy, compactArtwork = history.size == 3) {
+        Text(
+            "Hi, $displayName", style = CineType.H1, color = TextPrimary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(5.dp))
+        Text("Ready for a movie night?", style = CineType.Body, color = TextSecondary)
+        Spacer(Modifier.height(23.dp))
+        val creating = busy && !joining && history.none { it.code == opening }
+        CineAction(
+            if (creating) "Creating room…" else "Create room",
+            onClick = { open(generateRoomCode(), true) },
+            icon = Icons.Rounded.Add, enabled = !busy, busy = creating,
+        )
+        Spacer(Modifier.height(12.dp))
+        CineAction(
+            "Join with code", onClick = { error = null; joining = true },
+            icon = Icons.Rounded.Key, secondary = true, enabled = !busy,
+        )
+        if (!joining) error?.let { Text(it, Modifier.padding(top = 12.dp), color = Coral, style = CineType.Caption) }
+        Spacer(Modifier.height(24.dp))
+        Text("Recent rooms", Modifier.fillMaxWidth(), style = CineType.H2, color = TextPrimary)
+        Spacer(Modifier.height(8.dp))
+        if (history.isEmpty()) {
+            EmptyHistory()
+        } else {
+            history.forEachIndexed { index, entry ->
+                if (index > 0) HorizontalDivider(Modifier.padding(start = 82.dp), color = InkCard)
+                RecentRoom(entry, index, enabled = !busy, busy = !joining && entry.code == opening) {
+                    open(entry.code, entry.wasHost)
+                }
+            }
+        }
+    }
+
+    if (joining) {
+        JoinSheet(
+            busy = busy, error = error, onEdit = { error = null },
+            onDismiss = { joining = false; error = null }, onJoin = { open(it, false) },
         )
     }
 }
 
+private val posters = listOf(R.drawable.orbit, R.drawable.forest, R.drawable.skyline)
+
 @Composable
-private fun RecentRoomRow(entry: RoomHistoryEntry, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(InkRaised)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = entry.code,
-                style = CineType.H2,
-                color = TextPrimary,
-                letterSpacing = 3.sp,
-            )
-            Text(
-                text = "${if (entry.wasHost) "Created by you" else "Joined"} · ${relativeTime(entry.timestamp)}",
-                style = CineType.Caption,
-                color = TextSecondary,
-            )
+private fun EmptyHistory() {
+    Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(84.dp).height(56.dp), contentAlignment = Alignment.Center) {
+            for (i in listOf(-1, 1, 0)) {
+                Image(
+                    painterResource(posters[i + 1]), null,
+                    Modifier.offset(x = (i * 19).dp, y = (kotlin.math.abs(i) * 3).dp)
+                        .rotate(i * 14f).size(34.dp, 48.dp).clip(RoundedCornerShape(7.dp)),
+                    contentScale = ContentScale.Crop,
+                )
+            }
         }
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = if (entry.wasHost) Violet.copy(alpha = 0.18f) else InkCard,
-        ) {
-            Text(
-                text = if (entry.wasHost) "HOST" else "GUEST",
-                style = CineType.Caption,
-                color = if (entry.wasHost) Violet else TextSecondary,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            )
-        }
+        Spacer(Modifier.width(14.dp))
+        Text("Your last three rooms will appear here.", style = CineType.Caption, color = TextSecondary)
     }
 }
 
 @Composable
-fun JoinRoomDialog(onDismiss: () -> Unit, onJoin: (String) -> Unit) {
-    var code by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Join a Room", color = TextPrimary) },
-        text = {
-            OutlinedTextField(
-                value = code,
-                onValueChange = { code = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(8) },
-                label = { Text("Room code") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Violet,
-                    unfocusedBorderColor = InkBorder,
-                    focusedLabelColor = Violet,
-                    unfocusedLabelColor = TextSecondary,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                ),
+private fun RecentRoom(entry: RoomHistoryEntry, index: Int, enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(
+            painterResource(posters[index % posters.size]), null,
+            Modifier.size(68.dp, 50.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop,
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(entry.code, style = CineType.Code, color = TextPrimary)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "${if (entry.wasHost) "Hosted" else "Joined"} · ${relativeTime(entry.timestamp)}",
+                style = CineType.Caption, color = TextSecondary,
             )
-        },
-        confirmButton = {
-            Button(
-                onClick = { onJoin(code.trim()) },
-                enabled = code.trim().length >= 4,
-                colors = ButtonDefaults.buttonColors(containerColor = Violet),
-            ) {
-                Text("Join", color = Ink)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
-            }
-        },
-        containerColor = InkRaised,
-    )
+        }
+        if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        else Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = TextSecondary)
+    }
+}
+
+@Composable
+private fun JoinSheet(
+    busy: Boolean, error: String?, onEdit: () -> Unit, onDismiss: () -> Unit, onJoin: (String) -> Unit,
+) {
+    var code by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val clipboard = LocalClipboardManager.current
+    val valid = code.length >= 4 && !busy
+    fun edit(input: String) {
+        val trimmed = input.trim()
+        val value = trimmed.substringAfterLast("with code ", trimmed)
+        code = value.uppercase().filter { it.isLetterOrDigit() }.take(8)
+        onEdit()
+    }
+    FormSheet("Join a room", onDismiss) {
+        OutlinedTextField(
+            value = code, onValueChange = ::edit,
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            placeholder = { Text("Room code") }, singleLine = true, enabled = !busy,
+            trailingIcon = {
+                IconButton(onClick = { clipboard.getText()?.text?.let(::edit) }, enabled = !busy) {
+                    Icon(Icons.Rounded.ContentPaste, "Paste code", tint = Violet)
+                }
+            },
+            textStyle = CineType.Code, shape = RoundedCornerShape(18.dp), colors = cineFieldColors(),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { if (valid) onJoin(code) }),
+        )
+        if (error != null) Text(error, Modifier.padding(top = 8.dp), style = CineType.Caption, color = Coral)
+        Spacer(Modifier.height(16.dp))
+        CineAction(if (busy) "Joining…" else "Join room", { onJoin(code) }, enabled = valid, busy = busy)
+        LaunchedEffect(focus) { focus.requestFocus() }
+    }
+}
+
+private fun generateRoomCode(): String = buildString {
+    repeat(SyncConstants.CODE_LENGTH) { append(SyncConstants.CODE_ALPHABET.random()) }
 }
 
 private fun relativeTime(timestamp: Long): String {
-    if (timestamp <= 0L) return "recently"
-    val diff = System.currentTimeMillis() - timestamp
-    val minutes = diff / 60_000L
-    val hours = minutes / 60L
-    val days = hours / 24L
+    val minutes = (System.currentTimeMillis() - timestamp) / 60_000L
     return when {
-        minutes < 1L -> "just now"
-        minutes < 60L -> "$minutes min ago"
-        hours < 24L -> "$hours h ago"
-        days < 7L -> "$days d ago"
-        else -> "$days days ago"
+        timestamp <= 0L -> "recently"
+        minutes < 1 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 1_440 -> "${minutes / 60} hr ago"
+        minutes < 2_880 -> "yesterday"
+        else -> "${minutes / 1_440} days ago"
     }
 }

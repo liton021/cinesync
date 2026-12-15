@@ -48,12 +48,7 @@ object ScreenShape {
     fun chatRailWidthDp(screenWidthDp: Int): Int =
         (screenWidthDp * 0.36f).toInt().coerceIn(260, 380)
 
-    /**
-     * Whether the chat rail is visible when the wide layout first appears.
-     *
-     * A normal landscape phone has room for video and a rail at once, so the
-     * chat opens. Below ~480dp of width the rail would cut the picture in half,
-     * so it starts closed and the top bar offers the toggle.
-     */
-    fun chatRailOpensByDefault(screenWidthDp: Int): Boolean = screenWidthDp >= 480
+    // If splitting the window would squeeze the player controls, show chat
+    // over the picture instead. Closing it restores the full controller.
+    fun canSplitChat(widthDp: Int): Boolean = widthDp - chatRailWidthDp(widthDp) >= 320
 }

@@ -1,173 +1,72 @@
-# UI Spec — Cinesync
+# CineSync on Android
 
-The layout below is the requested design. It is the source of truth for the
-Compose implementation.
+## Phone layout
 
-## First launch — Name setup
+CineSync uses a dark canvas, lilac actions, warm highlights and Plus Jakarta
+Sans. The font, night illustration and room artwork ship in the app. The
+welcome and home screens stack their artwork and actions in portrait and
+place them side by side in wide windows. Short screens can scroll.
 
-- Asks the user's name once and stores it.
-- After saving, the app always opens on Home.
+## Welcome and Home
 
-## Home
+The first launch asks for a display name. Continue and the keyboard’s Done
+action save a nonempty name. Future launches open Home. The gear in the top
+right opens Settings.
 
-```
-+-------------------------------------+
-|  CINESYNC                    [gear] |   <- settings button, top-right
-|  Hi <name>                          |
-|                                     |
-|  +-------------------------------+  |
-|  |        Create Room            |  |   <- primary
-|  +-------------------------------+  |
-|  +-------------------------------+  |
-|  |         Join Room             |  |   <- outlined
-|  +-------------------------------+  |
-|                                     |
-|  clock RECENT ROOMS                 |
-|  +-------------------------------+  |
-|  | ABC123              [HOST]    |  |   <- last 3 rooms, newest first
-|  | Created by you - 12 min ago   |  |
-|  +-------------------------------+  |
-|  +-------------------------------+  |
-|  | XYZ789              [GUEST]   |  |
-|  | Joined - yesterday             |  |
-|  +-------------------------------+  |
-+-------------------------------------+
-```
-
-- **Settings** — top-right. Opens the settings page.
-- **Create Room** — generates a 6-character code from an unambiguous alphabet
-  (no `0/O` or `1/I/L` confusion) and opens the room.
-- **Join Room** — dialog asking for a code.
-- **Recent Rooms** — the last 3 rooms this device created or joined. Tapping one
-  re-opens it. Shows the code, whether you created or joined it, and how long
-  ago.
+- **Create room** generates a six-character code and opens a room as host.
+- **Join with code** opens a bottom sheet. Type or paste a code, or paste
+  the full invitation from the app. The sheet keeps the code when a join
+  fails so it can be corrected and retried.
+- **Recent rooms** lists up to three successful visits, most recent first.
+  Each row shows the code, role and age of the visit. Tap a row to return
+  with the same role. The illustrations are decorative.
 
 ## Room
 
-```
-+-------------------------------------+
-|  <-          A B C D E F     copy web |   <- thin bar (50dp)
-+-------------------------------------+
-|                                     |
-|           16:9 VIDEO AREA           |   <- touch does nothing here
-|                                     |
-+-------------------------------------+
-|   back10      play/pause     fwd10 zoom |   <- controller
-|   0:00 ------------------ 1:42:00      |
-+-------------------------------------+
-|  CHAT                               |
-|  +-------------------------------+  |
-|  | message bubble                 |  |
-|  +-------------------------------+  |
-|  [ Message...                  ] send |
-+-------------------------------------+
-```
+The header shows the room code and presence. Tap the code to copy it. The
+share icon opens the Android share sheet. The globe opens the video browser.
+In portrait the back arrow and Android Back leave the room and release the
+orientation lock. The screen stays awake while the room is open.
 
-### Top bar
-- **Left**: back button.
-- **Middle**: the room code (letter-spaced, muted).
-- **Right**: copy button (copies the code to the clipboard) and then the
-  browser icon.
+### Video and controls
 
-### Video area & Cinema mode
-- Exactly 16:9, black background.
-- Hosts the room's `WebView`.
-- **Dual-WebView architecture**: the app maintains two independent browser engines (`playerWebView` for the room and `browserWebView` for searching). Navigating to the browser and back does not reset or reload the active movie session.
-- **All touch events are consumed** so accidental taps cannot trigger site controls.
+Before a page is selected, **Choose a video** opens the browser. The portrait
+player uses a 16∶9 viewport. While a page is playing, room taps stay out of
+the site’s controls. The player reports elapsed time and duration when
+available. The center button toggles playback, the adjacent buttons move
+ten seconds, and the expand icon switches to landscape. A skip while paused
+keeps playback paused. The orientation choice survives browser navigation.
 
-### Controller
-- **Back 10 seconds**
-- **Play / Pause** (the prominent, filled button in the middle)
-- **Forward 10 seconds**
-- **Zoom** — locks the room to landscape when it is upright, and to portrait
-  when it is already wide. Leaving the room always releases the lock, and the
-  lock survives a detour to the browser tab.
-- A thin progress strip showing playback position.
-
-### Landscape (two-pane) room
-
-The layout is chosen from the **window** size, not the rotation flag, so
-split-screen and freeform windows get the right shape too.
-
-```
-+--------------------------------------------------+
-| <-        A B C D E F      copy  chat  web       |  floats over the video
-+-----------------------------------+--------------+
-|                                   |  CHAT        |
-|                                   |  ...         |
-|            VIDEO                  |              |
-|                                   |              |
-|                                   |  [ message ] |
-|   back10   play/pause   fwd10 zoom|              |
-+-----------------------------------+--------------+
-```
-
-- **System bars** are hidden while the room is wide; a swipe from an edge
-  brings them back temporarily.
-- **Video** fills the window height. The page keeps its own aspect ratio — the
-  picture is never stretched or cropped by the app.
-- **Controller** floats over the bottom edge on a translucent surface. It
-  slides away about 2.6 s after playback starts (and only while playing), then
-  a short "tap the picture for controls" hint appears once.
-- **Tap on the picture** toggles the overlay controls. Taps never reach the
-  site's own controls, exactly as in portrait.
-- **Chat** becomes a right-hand rail, roughly a third of the width, clamped to
-  260–380 dp. It is open by default on windows at least 480 dp wide, and closed
-  on narrower ones with a chat toggle in the top bar.
-- **Presence** — the portrait layout's presence strip collapses into a small
-  dot next to the room code.
-- **Site fullscreen** — if the page opens its own fullscreen view, the app
-  yields the entire window, keeps no chrome, and Android Back closes it before
-  it would leave the room.
-- **Screen stays awake** while the room is open.
-
-> The controller layout is provisional. More detail is expected from the
-> product owner.
+Fullscreen opens with chat closed. Play, pause and both skip controls sit
+over the center of the picture. Drag the timeline to preview a position and
+release to seek once for the room. Controls fade out after three seconds of
+playback and a tap brings them back. The system bars hide and can be revealed
+by swiping. The chat button opens a side rail or an overlay in narrow windows.
+Back closes chat, then exits fullscreen. The arrow and collapse icon return
+to portrait. A site’s native fullscreen view has its own controls and Android
+Back closes it first.
 
 ### Chat
-- Own-name messages on the right, partner messages on the left.
-- Input field with a send button, 500-character cap.
-- Empty state: "Say something. Your partner sees it here."
 
-## Back navigation
+Messages from this installation appear on the right. Incoming messages
+appear on the left with the sender’s name when available. Up to 50 messages
+return on rejoin. Messages sent before v0.4.3 may appear on the left because
+older clients did not persist a sender ID.
 
-- Android system Back on **Settings** returns to Home.
-- Android system Back or the top-left app arrow in **Browser** returns to the
-  current room.
-- Android system Back or the top-left arrow in **Room** leaves the room and
-  returns to Home.
-- Web-page history is separate from app navigation. Browser Back and Forward
-  move through the WebView's visited pages without leaving the room browser.
+The draft stays in the room when switching to the browser or closing the
+landscape chat rail. The field accepts up to 500 characters. Send with the
+arrow or the keyboard’s Send action. The portrait player shrinks when the
+keyboard leaves little vertical space.
 
 ## Browser
 
-Opened from the browser icon in the room top bar. The toolbar also includes
-separate webpage **Back**, **Forward**, and **Reload** controls.
+Paste a link and select **Open in room** to share it directly. Use **Go**, the
+keyboard or a shortcut to browse first. The lower toolbar has page history,
+reload, quick links and **Watch**. The close button or Android Back returns
+to the current room. The browser and player use separate WebViews.
 
-```
-+-------------------------------------+
-|  <- room [ https://...       ] [Go] |   <- app back + URL bar
-|  <- page   -> page   reload   links  |   <- web history controls
-+-------------------------------------+
-|                                     |
-|           WEBVIEW                    |   <- same instance as the room
-|                                     |
-+-------------------------------------+
-|        [   Open in Player   ]       |
-+-------------------------------------+
-```
+## Settings
 
-- Shares the room's `WebView` instance, so navigation state survives the trip.
-- Because the same view is hosted by two screens, it is detached from its
-  previous parent when re-attached.
-- *Open in Player* returns to the room on the current page without reloading the shared WebView.
-- The URL field follows page navigation, but does not overwrite text while the
-  user is editing it.
-
-## Settings (placeholder)
-
-The page exists and opens. Contents to be decided later. Currently it holds:
-
-- **Profile** — display name, editable.
-- **Playback** — placeholder for sync tolerance and manual-mode preferences.
-- **About** — version information.
+Tap the profile to rename it. Ad blocking offers Off, Built-in, DNS and Both.
+Updates shows the installed version and lets the user check for a release,
+download the APK for their phone and start the Android installer.

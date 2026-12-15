@@ -10,8 +10,21 @@ and the action fails before the build starts.
 ## Continuous integration
 
 `.github/workflows/build.yml` runs for pushes to `main`, pull requests, and manual
-workflow dispatch. It runs the unit tests and assembles the debug APKs, then
-uploads them as the `cinesync-debug` artifact.
+workflow dispatch. It runs the unit tests on every build. Pull requests and
+manual runs with `preview=true` also build **CineSync Preview** with release code
+and resource shrinking. The preview uses a debug signing key and its own
+application ID, so it can be installed alongside the public release.
+
+To run the phone UI tests on an Android 14 emulator and capture the
+`phone-screenshots` artifact, push the branch and run
+`gh workflow run build.yml --ref <branch> -f preview=false -f phone=true`.
+The tests use local room data and a 720 × 1600 display. The fullscreen test
+rotates that display and places a bundled poster in the player WebView to
+check the controls, scrubbing and chat without a third-party video service.
+
+Download one standalone APK per phone from the run's artifacts. Choose
+`app-arm64-v8a-preview.apk` for most phones, `app-armeabi-v7a-preview.apk` for
+32-bit ARM devices, or `app-x86_64-preview.apk` for x86_64 emulators.
 
 ## Release
 
@@ -20,31 +33,27 @@ uploads them as the `cinesync-debug` artifact.
 From the repository root:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag -a v0.4.3 -m 'CineSync v0.4.3'
+git push origin v0.4.3
 ```
 
-The Release workflow builds the release APK set and attaches all artifacts to a
-GitHub Release.
+Use the tag matching `versionName` in `app/build.gradle.kts`. The Release
+workflow tests the app, builds signed APKs, verifies the packages, versions and
+architectures, then publishes them with `SHA256SUMS.txt` on GitHub Releases.
 
 ### Outputs
 
-Gradle's ABI split configuration publishes four APKs:
+Each release includes three standalone APKs.
 
 | File | Choose it when |
 |---|---|
 | `cinesync-arm64-v8a.apk` | Most modern Android phones (recommended) |
 | `cinesync-armeabi-v7a.apk` | Older 32-bit ARM devices |
 | `cinesync-x86_64.apk` | x86_64 emulators or devices |
-| `cinesync-universal.apk` | You don't know the device ABI; larger download |
 
-Use the same ABI variant on both phones for consistency. The app is ordinary
-Kotlin/Compose, which compiles to DEX bytecode and is not tied to CPU ABI. At the
-current dependency set, the ABI APK sizes may be very similar: splits only save
-space when the app or its native dependencies contain ABI-specific libraries.
-
-**Expected outcome:** as the codebase grows, each split APK excludes native
-libraries for other architectures. The universal APK always includes all ABIs.
+Choose the appropriate ABI for each phone. Both phones can use different ABIs
+of the same version. Splitting removes other architectures' native libraries.
+Most of CineSync's Kotlin and Compose code is shared across architectures.
 
 ## Relay (Firebase Realtime Database)
 
@@ -76,11 +85,12 @@ for room reads or writes.
    unauthenticated clients can create arbitrary room data. Enable Firebase
    Authentication and restrict rules before using this for public rooms.
 
-5. Rebuild and install the same ABI variant on both phones. The config asset must
+5. Rebuild and install the matching ABI variant on each phone. The config asset must
    be present at build time.
 
 The app stores chat and playback protocol messages under each room. There is no
-automatic cleanup yet. The UI loads recent chat from the last 50 database entries.
+automatic cleanup yet. The UI restores the last 50 chat messages from the
+initial event stream snapshot. Playback events do not count toward that limit.
 
 ## Signing and updates
 

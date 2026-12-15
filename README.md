@@ -17,36 +17,37 @@ Built for exactly two people at a distance — not a social platform.
 
 **Home**
 - Settings button in the top-right corner.
-- **Create Room** — makes a new room and gives you a 6-character code.
-- **Join Room** — enter a code someone gave you.
-- **Recent Rooms** — the last 3 rooms this device created or joined.
+- **Create room** makes a new room and gives you a 6-character code.
+- **Join with code** accepts a code or a pasted CineSync invitation.
+- **Recent rooms** lists the last 3 rooms this device created or joined.
 
 **Room**
-- Thin top bar: back on the left, the room code in the middle, **copy** and
-  **browser** icons on the right.
-- A **16:9 video area** below the bar. The video surface deliberately ignores
+- Tap the code to copy it, or use **Share** to send an invitation.
+- **Choose a video** opens the browser. The globe lets you change pages later.
+- A **16∶9 video area** below the bar. The video surface deliberately ignores
   touch, so a stray tap never disturbs playback.
 - A **controller** under the video: back 10s, play/pause, forward 10s, and a
   zoom toggle that forces landscape.
-- A **chat** panel under the controller.
+- **Room chat** keeps your messages on the right and shows sender names on
+  incoming messages from updated clients. Rejoining restores up to 50 messages.
 
 Turn the phone sideways and the room rearranges itself instead of squeezing the
 portrait layout into a short window:
 
 - The system bars get out of the way and the video takes the full height.
-- The controller floats over the bottom of the picture on a translucent strip,
-  and it fades out a couple of seconds after playback starts. A deliberate tap
-  on the picture brings it back.
-- Chat becomes a side rail that you can hide from the top bar. A half-written
-  message survives the toggle.
+- The playback buttons sit in the middle. Drag the timeline along the bottom
+  to seek. Controls fade after three seconds of playback. Tap to show them.
+- Chat starts closed. Open the side rail from the top bar. A half-written
+  message survives the toggle. Back closes chat, then returns to portrait.
 - If the site has its own fullscreen button, that works too: CineSync hands the
   whole window to the page and system Back closes it.
 - The screen stays awake while you are in a room, and the layout also works in
   split-screen or a floating window, not only on a rotated phone.
 
-**Browser** (from the browser icon) is a real browser with a URL bar, quick
-links, and an *Open in Player* button. It shares the room's WebView, so what
-you open here is what plays in the room.
+**Browser** lets you paste a URL and choose **Open in room**. To visit the
+page first, tap **Go** or choose a quick link. Tap **Watch** to share the
+current page. Browsing uses a separate WebView, so closing the browser keeps
+your room's current video in place.
 
 ## What it explicitly does not do
 
@@ -67,7 +68,7 @@ Settings has four modes, and they stack:
 | --- | --- |
 | **Off** | Nothing is filtered. |
 | **Built-in** | Subresource requests are matched against a bundled host list (`app/src/main/assets/adblock-hosts.txt`) on the device. Nothing leaves the phone. |
-| **DNS** | Hostnames are resolved through AdGuard DNS-over-HTTPS (`https://dns.adguard-dns.com/dns-query`) by a loopback proxy, and the app's WebViews are pointed at it with `androidx.webkit` `ProxyController`. Needs Android 9+. |
+| **DNS** | Hostnames are resolved through AdGuard DNS-over-HTTPS (`https://dns.adguard-dns.com/dns-query`) by a loopback proxy, and the app's WebViews are pointed at it with `androidx.webkit` `ProxyController`. Needs Android 10+. |
 | **Both** | Built-in list plus DNS, which is the default recommendation. |
 
 Honest limits:
@@ -78,7 +79,7 @@ Honest limits:
   never changed.
 - Ads served from the site's own domain, and fake buttons that are ordinary page
   markup, cannot be blocked by either mode.
-- On Android 8 and older, DNS modes fall back to the built-in list.
+- On Android 8 and 9, select Built-in to filter requests locally.
 
 ## Relay (cross-device play)
 
@@ -92,11 +93,10 @@ If that file is absent the app still builds and runs, but cross-device rooms are
 
 ## Current status
 
-`v0.4.0` fixes player detection for video elements inside HTTP(S) iframes by
-installing the media agent at document start in each WebView frame and routing
-commands through the selected frame. The seek progress bar now follows the
-detected player's real position, without timestamp or diagnostic text. Ad
-blocking, relay sync, and stable in-place APK updates remain included.
+`v0.4.3` brings a phone-first layout, a persistent chat identity and synchronized
+play, pause and skip controls. Messages sent before this update may still appear
+on the left. Each [release](https://github.com/liton021/cinesync/releases/latest)
+has a standalone APK for ARM64, 32-bit ARM and x86_64.
 
 The frame-aware bridge depends on the installed Android System WebView supporting
 AndroidX `DOCUMENT_START_SCRIPT` and `WEB_MESSAGE_LISTENER`. Older providers keep

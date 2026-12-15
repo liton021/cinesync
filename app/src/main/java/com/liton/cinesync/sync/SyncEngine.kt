@@ -1,23 +1,17 @@
 package com.liton.cinesync.sync
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import com.liton.cinesync.sync.signaling.RoomEvent
 import com.liton.cinesync.sync.signaling.RoomRole
 import com.liton.cinesync.sync.signaling.RoomTransport
 import com.liton.cinesync.sync.signaling.ConnectionStatus
-import com.liton.cinesync.sync.signaling.PartnerInfo
 import java.util.UUID
 import kotlin.math.abs
 
@@ -30,6 +24,7 @@ data class SyncUiState(
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val localPlayer: PlayerState = PlayerState(),
     val partnerName: String? = null,
+    val chatMessages: List<ChatMessage> = emptyList(),
     val manualMode: Boolean = false,
     val toast: String? = null,
     /**
@@ -41,8 +36,7 @@ data class SyncUiState(
     val contentUrl: String? = null,
 )
 
-/** A chat line that arrived from the partner. */
-data class IncomingChat(val from: String, val text: String)
+data class ChatMessage(val id: String, val text: String, val mine: Boolean, val senderName: String? = null)
 
 /**
  * The playback coordinator. Both room participants have full control.
@@ -61,25 +55,21 @@ class SyncEngine(
     private val displayName: String = "Movie fan",
     private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val _state = MutableStateFlow(SyncUiState())
     val state: StateFlow<SyncUiState> = _state.asStateFlow()
 
-    /** Chat lines arriving from the partner, for the room UI to append. */
-    private val _incomingChat = MutableSharedFlow<IncomingChat>(extraBufferCapacity = 32)
-    val incomingChat: SharedFlow<IncomingChat> = _incomingChat.asSharedFlow()
-
+    private var receivedHistory = false
     private val clock = ClockSync()
     private val drift = DriftController()
     private val seenIds = LinkedHashSet<String>()
-    private var lastControlAt = Long.MIN_VALUE
-    private var lastControlType: MessageType? = null
+    private var lastLocalControlAt: Long? = null
     private var lastRoomPositionMs = 0L
-    private var lastRoomTimestamp = 0L
+    private var lastPositionAtMs: Long? = null
     private var lastPlaying = false
     private var lastRate = 1f
     private var pendingNudge = false
     private var heartbeatJob: Job? = null
+    private var clockJob: Job? = null
     private var eventJob: Job? = null
     private var driftJob: Job? = null
     private var messageJob: Job? = null
@@ -106,13 +96,14 @@ class SyncEngine(
     private fun startRoom(code: String, role: RoomRole) {
         // A fresh room starts with no shared page: anything loaded in a
         // previous room was left behind when that room was left.
-        _state.value = _state.value.copy(
+        resetPlayback()
+        receivedHistory = false
+        seenIds.clear()
+        _state.value = SyncUiState(
             roomCode = code,
             roomRole = role,
             isConnected = true,
             connectionStatus = ConnectionStatus.CONNECTED,
-            toast = null,
-            contentUrl = null,
         )
         eventJob?.cancel()
         eventJob = scope.launch {
@@ -122,8 +113,12 @@ class SyncEngine(
             send(MessageType.HELLO, Payload(name = displayName, role = if (role == RoomRole.Host) "host" else "guest"))
         }
         startHeartbeat()
-        startDriftLoop()
-        beginClockSampling()
+        // Room time is the host's uptime. Only the guest converts clocks and
+        // follows the host's periodic positions. Either phone can send controls.
+        if (role == RoomRole.Guest) {
+            startDriftLoop()
+            beginClockSampling()
+        }
     }
 
     fun loadUrl(url: String) {
@@ -143,48 +138,79 @@ class SyncEngine(
      * always reflects what both phones should be showing.
      */
     private fun applyContentUrl(url: String, fromPartner: Boolean) {
-        val alreadyShowing = _state.value.contentUrl == url
+        // A repeated link must not restart a video already playing.
+        if (_state.value.contentUrl == url) return
+        resetPlayback()
         _state.value = _state.value.copy(
             contentUrl = url,
-            toast = if (fromPartner && !alreadyShowing) "Partner opened a new link" else _state.value.toast,
+            localPlayer = PlayerState(),
+            toast = if (fromPartner) "Partner opened a new link" else _state.value.toast,
         )
-        // A repeat of the page already showing must not reload it (that
-        // would restart a video both phones are already watching).
-        if (!alreadyShowing) player.load(url)
+        player.load(url)
+    }
+
+    private fun resetPlayback() {
+        lastLocalControlAt = null
+        lastPositionAtMs = null
+        lastPlaying = false
+        lastRate = 1f
+        pendingNudge = false
+        drift.reset()
+    }
+
+    // Wait for an actual media position before broadcasting a control.
+    private fun playerForControl(): PlayerState? {
+        val current = _state.value.localPlayer
+        if (current.hooked) return current
+        player.send(PlayerCommand.GetState)
+        return null
+    }
+
+    fun togglePlayback() {
+        val current = playerForControl() ?: return
+        if (current.paused) onLocalPlay(current.positionMs) else onLocalPause(current.positionMs)
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val current = playerForControl() ?: return
+        val end = current.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
+        onLocalSeek((current.positionMs + deltaMs).coerceIn(0L, end), !current.paused)
+    }
+
+    /** Commit a scrub against the current media state, even if playback changed during the drag. */
+    fun seekTo(positionMs: Long) {
+        val current = playerForControl() ?: return
+        if (current.durationMs <= 0L) return
+        onLocalSeek(positionMs.coerceIn(0L, current.durationMs), !current.paused)
+    }
+
+    // A second tap or a heartbeat can arrive before the WebView reports the
+    // first command. Use the requested position and pause state immediately.
+    private fun recordControl(positionMs: Long, playing: Boolean, local: Boolean) {
+        val time = now()
+        if (local) lastLocalControlAt = time
+        lastRoomPositionMs = positionMs
+        lastPositionAtMs = time
+        lastPlaying = playing
+        _state.value = _state.value.copy(
+            localPlayer = _state.value.localPlayer.copy(positionMs = positionMs, paused = !playing)
+        )
     }
 
     fun onLocalPlay(positionMs: Long) {
-        lastControlAt = now()
-        lastControlType = MessageType.PLAY
-        lastPlaying = true
-        lastRoomPositionMs = positionMs
-        lastRoomTimestamp = clock.localToRoom(now())
-        _state.value = _state.value.copy(
-            localPlayer = _state.value.localPlayer.copy(positionMs = positionMs, paused = false)
-        )
+        recordControl(positionMs, playing = true, local = true)
         player.send(PlayerCommand.Play)
         scope.launch { send(MessageType.PLAY, Payload(pos = positionMs, rate = _state.value.localPlayer.rate)) }
     }
 
     fun onLocalPause(positionMs: Long) {
-        lastControlAt = now()
-        lastControlType = MessageType.PAUSE
-        lastPlaying = false
-        lastRoomPositionMs = positionMs
-        lastRoomTimestamp = clock.localToRoom(now())
-        _state.value = _state.value.copy(
-            localPlayer = _state.value.localPlayer.copy(positionMs = positionMs, paused = true)
-        )
+        recordControl(positionMs, playing = false, local = true)
         player.send(PlayerCommand.Pause)
         scope.launch { send(MessageType.PAUSE, Payload(pos = positionMs)) }
     }
 
     fun onLocalSeek(positionMs: Long, resume: Boolean) {
-        lastControlAt = now()
-        lastControlType = MessageType.SEEK
-        lastPlaying = resume
-        lastRoomPositionMs = positionMs
-        lastRoomTimestamp = clock.localToRoom(now())
+        recordControl(positionMs, resume, local = true)
         player.send(PlayerCommand.SeekTo(positionMs, resume))
         scope.launch { send(MessageType.SEEK, Payload(pos = positionMs, playing = resume)) }
     }
@@ -198,7 +224,38 @@ class SyncEngine(
 
     fun sendChat(text: String) {
         val safe = text.trim().take(500)
-        if (safe.isNotEmpty()) scope.launch { send(MessageType.CHAT, Payload(text = safe)) }
+        if (safe.isEmpty()) return
+        val message = newMessage(MessageType.CHAT, Payload(text = safe, name = displayName), SyncMessage.newId("chat"))
+        appendChat(message)
+        scope.launch { transport.send(message) }
+    }
+
+    private fun SyncMessage.toChat(): ChatMessage? {
+        if (type != MessageType.CHAT) return null
+        val text = payload.text?.trim()?.take(500).orEmpty()
+        if (text.isEmpty()) return null
+        return ChatMessage(
+            id = "$from:$id", text = text, mine = from == participantId,
+            senderName = payload.name?.trim()?.take(40)?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun appendChat(message: SyncMessage) {
+        val line = message.toChat() ?: return
+        val current = _state.value.chatMessages
+        if (current.none { it.id == line.id }) {
+            _state.value = _state.value.copy(chatMessages = current + line)
+        }
+    }
+
+    private fun restoreChat(messages: List<SyncMessage>) {
+        val history = messages.mapNotNull { it.toChat() }
+        val current = _state.value.chatMessages
+        // A local send may precede the initial snapshot. On reconnect, only
+        // append missed messages and keep the earlier conversation in place.
+        val combined = if (receivedHistory) current + history else history + current
+        _state.value = _state.value.copy(chatMessages = combined.distinctBy { it.id })
+        receivedHistory = true
     }
 
     fun setManualMode(enabled: Boolean) {
@@ -219,12 +276,13 @@ class SyncEngine(
     fun leave() {
         scope.launch { send(MessageType.BYE) }
         heartbeatJob?.cancel()
+        clockJob?.cancel()
         eventJob?.cancel()
         driftJob?.cancel()
         messageJob?.cancel()
         transport.close()
         clock.reset()
-        drift.reset()
+        resetPlayback()
         _state.value = SyncUiState()
     }
 
@@ -250,9 +308,8 @@ class SyncEngine(
             while (isActive) {
                 delay(1_000)
                 if (!_state.value.isConnected || _state.value.manualMode) continue
-                if (lastRoomTimestamp == 0L || !clock.isReady()) continue
-                val expectedRoom = lastRoomPositionMs + if (lastPlaying) (clock.localToRoom(now()) - lastRoomTimestamp) else 0L
-                val expectedLocal = expectedRoom.coerceAtLeast(0L)
+                val atMs = lastPositionAtMs ?: continue
+                val expectedLocal = lastRoomPositionMs + if (lastPlaying) (now() - atMs) else 0L
                 val current = _state.value.localPlayer
                 if (!current.hooked || current.stalled) continue
                 val correction = drift.evaluate(current.positionMs, expectedLocal, !current.paused, now())
@@ -275,30 +332,62 @@ class SyncEngine(
     }
 
     private fun beginClockSampling() {
-        scope.launch {
-            repeat(5) {
-                val id = SyncMessage.newId("clock")
-                val t0 = now()
-                clock.onRequestSent(id, t0)
-                send(MessageType.CLOCK_REQ, Payload(t0 = t0), id = id)
-                delay(100)
+        clockJob?.cancel()
+        clockJob = scope.launch {
+            while (isActive) {
+                repeat(5) {
+                    val id = SyncMessage.newId("clock")
+                    val t0 = now()
+                    clock.onRequestSent(id, t0)
+                    send(MessageType.CLOCK_REQ, Payload(t0 = t0), id = id)
+                    delay(100)
+                }
+                delay(SyncConstants.CLOCK_RESYNC_INTERVAL_MS)
             }
         }
     }
 
-    private suspend fun send(type: MessageType, payload: Payload = Payload(), id: String = SyncMessage.newId("msg")) {
-        val msg = SyncMessage(
-            id = id,
-            from = participantId,
-            type = type,
-            roomTs = clock.localToRoom(now()),
-            payload = payload,
-        )
-        transport.send(msg)
+    private fun hasRoomClock() = _state.value.roomRole == RoomRole.Host || clock.isReady()
+
+    // Anchor at receipt while the clock handshake is pending. An unrelated
+    // device uptime must never be added to (or subtracted from) movie time.
+    private fun localSendTime(msg: SyncMessage, receivedAt: Long): Long {
+        if (!hasRoomClock() || msg.roomTs <= 0L) return receivedAt
+        val sentAt = clock.roomToLocal(msg.roomTs)
+        return sentAt.takeIf { receivedAt - it in 0L..SyncConstants.PRESENCE_TIMEOUT_MS } ?: receivedAt
     }
 
-    private suspend fun handleEvent(event: RoomEvent) {
+    private fun newMessage(type: MessageType, payload: Payload, id: String) = SyncMessage(
+        id = id,
+        from = participantId,
+        type = type,
+        roomTs = if (hasRoomClock()) clock.localToRoom(now()) else 0L,
+        payload = payload,
+    )
+
+    private suspend fun send(type: MessageType, payload: Payload = Payload(), id: String = SyncMessage.newId("msg")) {
+        transport.send(newMessage(type, payload, id))
+    }
+
+    private suspend fun sendState() {
+        val state = _state.value
+        val url = state.contentUrl ?: return
+        val local = state.localPlayer
+        send(
+            MessageType.STATE,
+            Payload(
+                url = url,
+                pos = local.positionMs.takeIf { local.hooked && !local.stalled },
+                playing = !local.paused,
+                rate = local.rate,
+                stalled = local.stalled,
+            ),
+        )
+    }
+
+    private fun CoroutineScope.handleEvent(event: RoomEvent) {
         when (event) {
+            is RoomEvent.ChatHistory -> restoreChat(event.messages)
             is RoomEvent.Message -> handleMessage(event.message)
             is RoomEvent.PartnerPresence -> _state.value = _state.value.copy(partnerPresent = event.present)
             is RoomEvent.Status -> _state.value = _state.value.copy(
@@ -309,30 +398,20 @@ class SyncEngine(
         }
     }
 
-    private suspend fun handleMessage(msg: SyncMessage) {
-        if (msg.from == participantId || msg.id in seenIds) return
-        seenIds.add(msg.id)
+    // A relay POST can take longer than the next button press. Launch replies
+    // as children of the room collector so it can keep applying controls.
+    private fun CoroutineScope.handleMessage(msg: SyncMessage) {
+        if (msg.from == participantId || !seenIds.add("${msg.from}:${msg.id}")) return
         while (seenIds.size > 256) seenIds.remove(seenIds.first())
         val p = msg.payload
 
         when (msg.type) {
             MessageType.HELLO -> {
                 _state.value = _state.value.copy(partnerName = p.name ?: "Partner", partnerPresent = true)
-                // Push our own state instead of asking for theirs: a phone that
-                // just joined needs the link and position we already have, and
-                // never gets a second chance to request them.
-                val local = _state.value.localPlayer
-                send(
-                    MessageType.STATE,
-                    Payload(
-                        pos = local.positionMs,
-                        playing = !local.paused,
-                        rate = local.rate,
-                        stalled = local.stalled,
-                        url = _state.value.contentUrl,
-                    ),
-                )
-                send(MessageType.STATE_REQ)
+                // A new arrival has no playback position to send back yet.
+                launch {
+                    if (_state.value.contentUrl == null) send(MessageType.STATE_REQ) else sendState()
+                }
             }
             MessageType.BYE -> _state.value = _state.value.copy(partnerPresent = false)
             MessageType.URL -> {
@@ -342,64 +421,47 @@ class SyncEngine(
                 }
             }
             MessageType.PLAY, MessageType.PAUSE, MessageType.SEEK, MessageType.RATE -> {
-                if (!acceptControl(msg)) return
                 val pos = p.pos ?: return
+                val receivedAt = now()
+                val sentAt = localSendTime(msg, receivedAt)
+                if (!acceptControl(sentAt)) return
                 val playing = when (msg.type) {
                     MessageType.PLAY -> true
                     MessageType.PAUSE -> false
-                    MessageType.SEEK -> p.playing ?: lastPlaying
                     else -> p.playing ?: lastPlaying
                 }
-                val remoteRoomTs = msg.roomTs
-                val transitMs = (clock.localToRoom(now()) - remoteRoomTs).coerceAtLeast(0L)
-                val predictedPos = if (playing && msg.type != MessageType.PAUSE) pos + transitMs else pos
-                val target = predictedPos.coerceAtLeast(0L)
-                lastRoomPositionMs = pos
-                lastRoomTimestamp = remoteRoomTs
-                lastPlaying = playing
+                val transitMs = if (playing) receivedAt - sentAt else 0L
+                val target = (pos + transitMs).coerceAtLeast(0L)
+                recordControl(target, playing, local = false)
                 if (p.rate != null) lastRate = p.rate
-                when {
-                    msg.type == MessageType.PAUSE -> player.send(PlayerCommand.PauseAt(target))
-                    msg.type == MessageType.RATE -> {
+                when (msg.type) {
+                    MessageType.PLAY -> player.send(PlayerCommand.PlayAt(target))
+                    MessageType.PAUSE -> player.send(PlayerCommand.PauseAt(target))
+                    MessageType.RATE -> {
                         player.send(PlayerCommand.SeekTo(target, playing))
                         player.send(PlayerCommand.SetRate(p.rate ?: 1f))
                     }
                     else -> player.send(PlayerCommand.SeekTo(target, playing))
                 }
             }
-            MessageType.HEARTBEAT -> {
-                val pos = p.pos ?: return
-                lastRoomPositionMs = pos
-                lastRoomTimestamp = msg.roomTs
+            MessageType.HEARTBEAT, MessageType.BUFFERING -> {
+                val sentAt = localSendTime(msg, now())
+                // A heartbeat already in flight must not undo a newer seek.
+                if (sentAt <= (lastPositionAtMs ?: -1L)) return
+                if (p.stalled == true) {
+                    if (!_state.value.localPlayer.paused) player.send(PlayerCommand.Pause)
+                    _state.value = _state.value.copy(toast = "Waiting for partner's video")
+                    return
+                }
+                if (_state.value.roomRole != RoomRole.Guest) return
+                lastRoomPositionMs = p.pos ?: return
+                lastPositionAtMs = sentAt
                 lastPlaying = p.playing ?: false
                 if (p.rate != null) lastRate = p.rate
-                if (p.stalled == true && !_state.value.localPlayer.paused) {
-                    player.send(PlayerCommand.PauseAt(_state.value.localPlayer.positionMs))
-                    _state.value = _state.value.copy(toast = "Waiting for partner's video")
-                }
             }
-            MessageType.BUFFERING -> {
-                if (p.stalled == true) {
-                    player.send(PlayerCommand.PauseAt(_state.value.localPlayer.positionMs))
-                    _state.value = _state.value.copy(toast = "Waiting for partner's video")
-                }
-            }
-            MessageType.STATE_REQ -> {
-                val local = _state.value.localPlayer
-                send(
-                    MessageType.STATE,
-                    Payload(
-                        pos = local.positionMs,
-                        playing = !local.paused,
-                        rate = local.rate,
-                        stalled = local.stalled,
-                        // Carried so a phone that joins after the link was
-                        // picked learns what to show, not just where we are.
-                        url = _state.value.contentUrl,
-                    ),
-                )
-            }
+            MessageType.STATE_REQ -> launch { sendState() }
             MessageType.STATE -> {
+                if (_state.value.roomRole == RoomRole.Host && _state.value.contentUrl != null) return
                 // A phone joining later may have no page loaded yet; adopt the
                 // room's link before seeking, so both phones end up on one video.
                 val remoteUrl = p.url?.take(4096)
@@ -410,41 +472,36 @@ class SyncEngine(
                     applyContentUrl(remoteUrl, fromPartner = true)
                 }
                 val pos = p.pos ?: return
-                lastRoomPositionMs = pos
-                lastRoomTimestamp = msg.roomTs
-                lastPlaying = p.playing ?: false
-                player.send(PlayerCommand.SeekTo(pos, lastPlaying))
+                val receivedAt = now()
+                val sentAt = localSendTime(msg, receivedAt)
+                if (sentAt < (lastPositionAtMs ?: 0L)) return
+                val playing = p.playing == true
+                val target = pos + if (playing) receivedAt - sentAt else 0L
+                recordControl(target, playing, local = false)
+                player.send(PlayerCommand.SeekTo(target, playing))
             }
             MessageType.CLOCK_REQ -> {
                 val t1 = now()
-                val t2 = now()
-                send(MessageType.CLOCK_REP, Payload(t0 = p.t0, t1 = t1, t2 = t2), id = msg.id)
+                launch {
+                    send(MessageType.CLOCK_REP, Payload(t0 = p.t0, t1 = t1, t2 = now()), id = msg.id)
+                }
             }
             MessageType.CLOCK_REP -> {
                 val t3 = now()
                 clock.onReplyArrived(msg.id, p.t1 ?: return, p.t2 ?: return, t3)
             }
             MessageType.AGENT_MISSING -> _state.value = _state.value.copy(manualMode = true)
-            MessageType.CHAT -> {
-                val text = p.text?.trim()?.take(500).orEmpty()
-                if (text.isNotEmpty()) {
-                    _incomingChat.tryEmit(IncomingChat(_state.value.partnerName ?: "Partner", text))
-                }
-            }
+            MessageType.CHAT -> appendChat(msg)
             MessageType.AGENT_READY, MessageType.SYNC_SUGGEST, MessageType.FOLLOW -> Unit
         }
     }
 
-    private fun acceptControl(msg: SyncMessage): Boolean {
-        val nowRoom = clock.localToRoom(now())
-        val delta = abs(msg.roomTs - nowRoom)
-        // If a remote conflicting command races our local command, host wins.
-        if (delta <= SyncConstants.CONFLICT_WINDOW_MS && lastControlType != null && msg.type != lastControlType) {
-            val localIsHost = _state.value.roomRole == RoomRole.Host
-            if (localIsHost) return false
+    private fun acceptControl(sentAt: Long): Boolean {
+        val localAt = lastLocalControlAt ?: return true
+        // Only a pair of closely timed button presses triggers the host tie-break.
+        if (abs(sentAt - localAt) <= SyncConstants.CONFLICT_WINDOW_MS) {
+            return _state.value.roomRole == RoomRole.Guest
         }
-        lastControlAt = now()
-        lastControlType = msg.type
-        return true
+        return sentAt > localAt
     }
 }

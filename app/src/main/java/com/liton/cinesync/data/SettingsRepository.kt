@@ -1,18 +1,22 @@
 package com.liton.cinesync.data
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import java.util.UUID
 
 private val Context.settingsStore by preferencesDataStore(name = "cinesync_settings")
 
 /** User profile as stored on the device. */
 data class Profile(
-    val loaded: Boolean,
     val name: String,
+    val participantId: String,
 )
 
 /** One entry of the "recent rooms" list shown on the home screen. */
@@ -22,12 +26,12 @@ data class RoomHistoryEntry(
     val wasHost: Boolean,
 )
 
-class SettingsRepository(context: Context) {
-
-    private val store = context.settingsStore
+class SettingsRepository internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.settingsStore)
 
     private companion object {
         val DISPLAY_NAME = stringPreferencesKey("display_name")
+        val PARTICIPANT_ID = stringPreferencesKey("participant_id")
         val ROOM_HISTORY = stringPreferencesKey("room_history")
         val AD_BLOCK = stringPreferencesKey("ad_block_mode")
 
@@ -40,8 +44,15 @@ class SettingsRepository(context: Context) {
         const val FIELD_SEP = "|"
     }
 
-    val profile: Flow<Profile> =
-        store.data.map { Profile(loaded = true, name = it[DISPLAY_NAME]?.trim().orEmpty()) }
+    // Create the sender ID once, including when upgrading an existing profile.
+    // The transaction also handles concurrent collectors during activity recreation.
+    val profile: Flow<Profile> = store.data.onStart {
+        store.edit { prefs ->
+            if (prefs[PARTICIPANT_ID] == null) prefs[PARTICIPANT_ID] = UUID.randomUUID().toString()
+        }
+    }.map { prefs ->
+        Profile(prefs[DISPLAY_NAME]?.trim().orEmpty(), checkNotNull(prefs[PARTICIPANT_ID]))
+    }
 
     val roomHistory: Flow<List<RoomHistoryEntry>> =
         store.data.map { prefs -> parseHistory(prefs[ROOM_HISTORY]) }

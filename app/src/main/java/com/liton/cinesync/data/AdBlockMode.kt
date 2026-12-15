@@ -12,25 +12,25 @@ enum class AdBlockMode(val id: String, val label: String, val blurb: String) {
     OFF(
         id = "off",
         label = "Off",
-        blurb = "No filtering. Sites see the same requests as any other browser.",
+        blurb = "Load pages without filtering.",
     ),
 
     BUILT_IN(
         id = "builtin",
         label = "Built-in",
-        blurb = "On-device blocklist of known ad and tracker hosts. Nothing leaves the phone.",
+        blurb = "Block known ad and tracker domains on this device.",
     ),
 
     DNS(
         id = "dns",
         label = "DNS",
-        blurb = "Lookups go through AdGuard DNS-over-HTTPS. Android 9+ only.",
+        blurb = "Send lookups to AdGuard DNS over HTTPS.",
     ),
 
     BOTH(
         id = "both",
         label = "Both",
-        blurb = "Built-in blocklist plus AdGuard DNS-over-HTTPS. Strongest, most network-visible.",
+        blurb = "Use the built-in list and AdGuard DNS.",
     );
 
     /** True when the bundled host list should be consulted for subresource loads. */
