@@ -10,6 +10,10 @@ on:
         description: Build preview APKs after testing
         type: boolean
         default: true
+      phone:
+        description: Run the phone UI tests and capture screenshots
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -89,4 +93,41 @@ jobs:
         with:
           path: app/build/outputs/apk/preview/app-x86_64-preview.apk
           archive: false
+          if-no-files-found: error
+
+  phone:
+    if: inputs.phone
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Assemble debug app and instrumentation tests
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Enable emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: |
+            adb shell wm size 720x1600
+            adb shell wm density 320
+            adb shell settings put secure show_ime_with_hard_keyboard 1
+            adb install -t app/build/outputs/apk/debug/app-x86_64-debug.apk
+            adb install -t $(find app/build/outputs/apk/androidTest/debug -name '*.apk' | head -1)
+            adb shell am instrument -w com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-results.txt
+            adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots
+            grep -q '^OK (' phone-results.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: phone-screenshots
+          path: screenshots/*.png
           if-no-files-found: error
