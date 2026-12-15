@@ -3,10 +3,12 @@ package com.liton.cinesync.ui
 import android.graphics.Bitmap
 import android.content.res.Configuration
 import android.util.Base64
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,6 +16,7 @@ import com.liton.cinesync.R
 import com.liton.cinesync.data.AdBlockMode
 import com.liton.cinesync.data.RoomHistoryEntry
 import com.liton.cinesync.sync.ChatMessage
+import com.liton.cinesync.sync.PlayerCommand
 import com.liton.cinesync.sync.PlayerState
 import com.liton.cinesync.ui.screens.BrowserScreen
 import com.liton.cinesync.ui.screens.HomeScreen
@@ -26,6 +29,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** Exercise the real phone layout with local fixtures, without contacting a room. */
 class PhoneLayoutTest {
@@ -120,11 +125,11 @@ class PhoneLayoutTest {
         var leftRoom = false
         var position by mutableLongStateOf(821_000L)
         var paused by mutableStateOf(true)
+        var unread by mutableIntStateOf(0)
         val seeks = mutableListOf<Long>()
         compose.setContent {
             val context = LocalContext.current
-            // A local poster keeps the controller legible against a bright scene
-            // and exercises WebView reattachment without an external video host.
+            // A local poster keeps the controller legible against a bright scene.
             val player = remember {
                 val bytes = context.resources.openRawResource(R.drawable.movie_night).use { it.readBytes() }
                 val poster = Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -150,6 +155,7 @@ class PhoneLayoutTest {
                     onBack = { leftRoom = true }, onOpenBrowser = {}, onTogglePlay = { paused = !paused },
                     onSeekBy = { position += it }, onSeekTo = { seeks += it; position = it },
                     chatDraft = draft, onChatDraftChange = { draft = it }, onSendChat = {},
+                    unreadChatCount = unread, onChatRead = { unread = 0 },
                 )
             }
         }
@@ -173,9 +179,21 @@ class PhoneLayoutTest {
                 "seeks=$seeks paused=$paused"
             }
         }
-        control("Show chat").performClick()
+        compose.runOnIdle { unread = 2 }
+        control("Show chat").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "2 unread messages"))
+            .performClick()
         compose.onNodeWithText("Room chat").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, unread) }
+        val chatRight = control("Close chat").getUnclippedBoundsInRoot().right
+        check(chatRight < control("Play").getUnclippedBoundsInRoot().left)
         control("Play").performClick()
+        compose.mainClock.advanceTimeBy(3_500)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Room chat").assertDoesNotExist()
+        control("Pause").assertDoesNotExist()
+        compose.runOnIdle { unread = 1 }
+        control("Show chat").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(0, unread) }
         control("Pause").performClick()
         capture("fullscreen-chat")
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -184,6 +202,75 @@ class PhoneLayoutTest {
         compose.waitUntil(10_000) { config.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
         control("Watch in landscape").assertIsDisplayed()
         compose.runOnIdle { check(!leftRoom && paused && position == seeks.single()) }
+    }
+
+    @Test fun playingVideoKeepsAdvancingThroughFullscreenAndBack() {
+        lateinit var player: PlayerWebView
+        var detaches = 0
+        var paused by mutableStateOf(false)
+        compose.setContent {
+            val context = LocalContext.current
+            val view = remember {
+                PlayerWebView(context).apply {
+                    player = this
+                    addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(v: View) = Unit
+                        override fun onViewDetachedFromWindow(v: View) { detaches++ }
+                    })
+                    setCinemaMode(true)
+                    // A real HTML video track, generated offline by the WebView.
+                    webView().loadDataWithBaseURL("https://fixture.test/", """
+                        <video muted playsinline></video><script>
+                        const v = document.querySelector('video');
+                        const canvas = document.createElement('canvas');
+                        const ctx = canvas.getContext('2d');
+                        setInterval(() => ctx.fillRect(0, 0, 100, 100), 100);
+                        v.srcObject = canvas.captureStream(10);
+                        v.play();
+                        </script>
+                    """.trimIndent(), "text/html", "UTF-8", null)
+                }
+            }
+            DisposableEffect(view) { onDispose { view.destroy() } }
+            var orientation by remember { mutableStateOf<Int?>(null) }
+            CinesyncTheme {
+                RoomScreen(
+                    roomCode = "VX9ZNT", webView = view, hasContent = true,
+                    playerState = PlayerState(paused = paused, hooked = true),
+                    statusMessage = null, chatMessages = emptyList(), partnerPresent = true,
+                    partnerName = "Sam", relayReady = true, orientationLock = orientation,
+                    onOrientationLockChange = { orientation = it }, onBack = { error("Left the room") },
+                    onOpenBrowser = {}, onTogglePlay = { paused = !paused; view.send(PlayerCommand.Pause) },
+                    onSeekBy = {}, onSeekTo = {}, chatDraft = "", onChatDraftChange = {}, onSendChat = {},
+                )
+            }
+        }
+        fun js(expression: String): String {
+            val result = CompletableFuture<String>()
+            compose.runOnUiThread { player.webView().evaluateJavascript(expression) { result.complete(it) } }
+            return result.get(3, TimeUnit.SECONDS)
+        }
+        fun position() = js("v.currentTime").toDoubleOrNull() ?: 0.0
+        fun rotate(enter: Boolean) {
+            if (enter) compose.onNodeWithContentDescription("Watch in landscape").performClick()
+            else compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            val target = if (enter) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == target }
+            compose.waitForIdle()
+            assertEquals(0, detaches)
+        }
+        compose.waitUntil(10_000) { position() > 0.2 }
+        for (enter in listOf(true, false)) {
+            val before = position()
+            rotate(enter)
+            compose.waitUntil(5_000) { position() > before + 0.3 }
+            assertEquals("false", js("v.paused"))
+        }
+        compose.onNodeWithContentDescription("Pause").performClick()
+        compose.waitUntil(5_000) { js("v.paused") == "true" }
+        rotate(true)
+        rotate(false)
+        assertEquals("true", js("v.paused"))
     }
 
     @Test fun openPastedLinkInRoom() {

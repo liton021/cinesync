@@ -26,6 +26,9 @@
   var cinemaAvailable = false;
   var cinemaWatchdog = null;
   var cinemaStyleId = 'cinesync-video-focus-style-v1';
+  var resizePlayback = null;
+  var qualityHold = null;
+  var qualityGraceUntil = 0;
 
   function post(type, payload) {
     try {
@@ -72,6 +75,108 @@
     return best;
   }
 
+  // Some pages pause their own video in a resize handler. Remember only an
+  // active room video, before the page handles the event. Never seek, reload
+  // or publish a room control to repair that local interruption.
+  function rememberPlayback() {
+    var el = primary;
+    if (!cinemaModeEnabled || !el || !el.isConnected || document.hidden) return;
+    qualityGraceUntil = Date.now() + 2000;
+    if (el.paused || el.ended || el.seeking || el.error) return;
+    resizePlayback = { el: el, src: el.currentSrc, until: Date.now() + 1200 };
+  }
+
+  function recoverResizePause(el) {
+    var before = resizePlayback;
+    if (!before || before.el !== el) return;
+    resizePlayback = null;
+    if (!cinemaModeEnabled || document.hidden || el !== primary || !el.isConnected ||
+        !el.paused || el.ended || el.error || el.seeking || el.currentSrc !== before.src ||
+        Date.now() > before.until) return;
+    try {
+      var resumed = el.play();
+      if (resumed && resumed.catch) resumed.catch(function () {});
+    } catch (e) {}
+  }
+
+  window.addEventListener('orientationchange', rememberPlayback, true);
+  window.addEventListener('resize', rememberPlayback, true);
+  document.addEventListener('fullscreenchange', rememberPlayback, true);
+  document.addEventListener('visibilitychange', function () { resizePlayback = null; }, true);
+
+  // Use only the current buffered range. Bytes after a seek gap cannot help
+  // play through the next few seconds.
+  function bufferedAhead(el) {
+    for (var i = 0; i < el.buffered.length; i++) {
+      if (el.buffered.start(i) <= el.currentTime && el.buffered.end(i) >= el.currentTime) {
+        return el.buffered.end(i) - el.currentTime;
+      }
+    }
+    return 0;
+  }
+
+  // Leave selection to the player's adaptive bitrate algorithm. When its
+  // buffer is nearly empty, give it a temporary ceiling for upcoming segments.
+  // Do not touch manual selections, existing caps, or fixed-quality sources.
+  function limitQuality(el) {
+    var hls = window.hls;
+    if (hls && hls.media === el && hls.autoLevelEnabled && hls.autoLevelCapping === -1 &&
+        !hls.capLevelToPlayerSize && hls.currentLevel > 0 && hls.levels.length > 1) {
+      var cap = hls.currentLevel - 1;
+      var budget = hls.bandwidthEstimate * 0.8;
+      while (cap > 0 && budget > 0 && hls.levels[cap].bitrate > budget) cap--;
+      hls.autoLevelCapping = cap;
+      return function () {
+        if (hls.autoLevelCapping === cap) hls.autoLevelCapping = -1;
+      };
+    }
+
+    var videojs = window.videojs;
+    if (!videojs || !videojs.getPlayers) return;
+    var players = videojs.getPlayers();
+    for (var id in players) {
+      var player = players[id];
+      if (!player || !player.qualityLevels || !player.el().contains(el)) continue;
+      var levels = player.qualityLevels();
+      var active = levels[levels.selectedIndex];
+      if (!active || !active.bitrate || levels.length < 2) return;
+      var tracks = Array.prototype.slice.call(levels);
+      if (!tracks.every(function (t) { return t.enabled && t.bitrate > 0; })) return;
+      // Video.js lists are not guaranteed to be sorted by bitrate.
+      var high = tracks.filter(function (t) { return t.bitrate >= active.bitrate; });
+      if (high.length === tracks.length) return;
+      high.forEach(function (t) { t.enabled = false; });
+      return function () {
+        high.forEach(function (t) { if (Array.prototype.indexOf.call(levels, t) >= 0) t.enabled = true; });
+      };
+    }
+  }
+
+  function adaptQuality(el) {
+    try {
+      var now = Date.now();
+      var active = cinemaModeEnabled && el && el.isConnected && el.tagName === 'VIDEO' &&
+        !el.paused && !el.ended && !el.seeking && !el.error && isFinite(el.duration);
+      var ahead = active ? bufferedAhead(el) : 0;
+      if (qualityHold) {
+        // Hysteresis avoids alternating between HD and SD on every segment.
+        var age = now - qualityHold.since;
+        if (!active || qualityHold.el !== el || qualityHold.src !== el.currentSrc ||
+            (age >= 8000 && ahead >= 6) || age >= 30000) {
+          var release = qualityHold.release;
+          qualityHold = null;
+          qualityGraceUntil = now + 3000;
+          release();
+        }
+        return;
+      }
+      if (!active || now < qualityGraceUntil || el.currentTime < 3 || el.duration - el.currentTime < 6 ||
+          ahead >= 1.5 || (el.readyState >= 3 && ahead === 0)) return;
+      var restore = limitQuality(el);
+      if (restore) qualityHold = { el: el, src: el.currentSrc, since: now, release: restore };
+    } catch (e) { /* Site-owned players can disappear during navigation. */ }
+  }
+
   function ensureAudible(el) {
     if (!forceAudible || !el || (el !== primary && pickPrimary() !== el)) return;
     try {
@@ -109,6 +214,13 @@
       }
     }
 
+    el.addEventListener('pause', function () { recoverResizePause(el); }, true);
+    el.addEventListener('seeking', function () {
+      if (primary === el) {
+        resizePlayback = null;
+        qualityGraceUntil = Date.now() + 3000;
+      }
+    }, true);
     ['play', 'pause', 'playing', 'ended', 'ratechange', 'volumechange'].forEach(function (ev) {
       el.addEventListener(ev, changed, true);
     });
@@ -211,6 +323,7 @@
         ensureAudible(p);
         report('primary', true);
       }
+      adaptQuality(p);
       applyCinemaMode();
     } catch (e) { log('scan failed: ' + e); }
   }
@@ -226,7 +339,7 @@
       dur: Math.round((el.duration && isFinite(el.duration) ? el.duration : 0) * 1000),
       paused: !!el.paused,
       rate: el.playbackRate || 1.0,
-      stalled: el.readyState !== undefined && el.readyState < 3,
+      stalled: !el.paused && !el.ended && !el.seeking && el.readyState < 3,
       hooks: hooked.length,
       score: score(el)
     };
@@ -263,6 +376,10 @@
 
     setCinemaMode: function (enabled) {
       cinemaModeEnabled = !!enabled;
+      if (!cinemaModeEnabled) {
+        resizePlayback = null;
+        adaptQuality(null);
+      }
       if (cinemaWatchdog) clearTimeout(cinemaWatchdog);
       if (cinemaModeEnabled) {
         cinemaWatchdog = setTimeout(function () {
@@ -275,6 +392,7 @@
     },
 
     play: function () {
+      resizePlayback = null;
       withMedia(function (el) {
         ensureAudible(el);
         var p = el.play();
@@ -285,6 +403,7 @@
     },
 
     pause: function () {
+      resizePlayback = null;
       withMedia(function (el) {
         el.pause();
         report('state', true);
@@ -292,6 +411,7 @@
     },
 
     playAt: function (ms) {
+      resizePlayback = null;
       withMedia(function (el) {
         ensureAudible(el);
         var t = Math.max(0, ms / 1000);
@@ -304,6 +424,7 @@
     },
 
     pauseAt: function (ms) {
+      resizePlayback = null;
       withMedia(function (el) {
         el.pause();
         var t = Math.max(0, ms / 1000);
@@ -312,6 +433,7 @@
     },
 
     seekTo: function (ms, resume) {
+      resizePlayback = null;
       withMedia(function (el) {
         if (!resume && !el.paused) el.pause();
         el.currentTime = Math.max(0, ms / 1000);

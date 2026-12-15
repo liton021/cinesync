@@ -110,6 +110,50 @@ class PlaybackControlsTest {
     }
 
     @Test
+    fun aTransientDecoderStallOnEitherScreenNeverPausesTheOtherPhone() = runTest {
+        for (hostRotates in listOf(false, true)) {
+            val room = Room(this)
+            room.watchTogether()
+            val rotating = if (hostRotates) room.host else room.guest
+            val peer = rotating.peer
+            rotating.engine.setPlayerState(room.playing.copy(stalled = true))
+            advanceTimeBy(2_100)
+            rotating.engine.setPlayerState(room.playing.copy(positionMs = 122_100L))
+            peer.engine.setPlayerState(room.playing.copy(positionMs = 122_100L))
+            advanceTimeBy(2_000)
+            assertTrue(peer.commands.none { it == PlayerCommand.Pause || it is PlayerCommand.PauseAt })
+            assertTrue(!peer.engine.state.value.waitingForPartner)
+            assertTrue(!peer.engine.state.value.localPlayer.paused)
+            room.host.engine.leave()
+            room.guest.engine.leave()
+        }
+    }
+
+    @Test
+    fun sustainedBufferingRecoversLocallyUnlessSomeoneExplicitlyPaused() = runTest {
+        for (explicitPause in listOf(false, true)) {
+            val room = Room(this)
+            room.watchTogether()
+            room.guest.engine.setPlayerState(room.playing.copy(stalled = true))
+            advanceTimeBy(4_100)
+            val host = room.host
+            assertTrue(host.engine.state.value.waitingForPartner)
+            assertEquals(listOf(PlayerCommand.Pause), host.commands)
+            host.engine.setPlayerState(room.playing.copy(paused = true, positionMs = 124_000L))
+            if (explicitPause) host.engine.togglePlayback()
+            runCurrent()
+            room.guest.engine.setPlayerState(room.playing.copy(paused = explicitPause, positionMs = 121_000L))
+            advanceTimeBy(2_000)
+            assertTrue(!host.engine.state.value.waitingForPartner)
+            assertEquals(explicitPause, host.engine.state.value.localPlayer.paused)
+            val expected = if (explicitPause) PlayerCommand.Pause else PlayerCommand.PlayAt(121_000L)
+            assertEquals(listOf(PlayerCommand.Pause, expected), host.commands)
+            host.engine.leave()
+            room.guest.engine.leave()
+        }
+    }
+
+    @Test
     fun onlyNetworkDelayAdvancesAPlayingSeek() = runTest {
         val room = Room(this)
         room.watchTogether()

@@ -3,6 +3,7 @@ package com.liton.cinesync.ui.screens
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -13,6 +14,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +47,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,6 +108,8 @@ fun RoomScreen(
     chatDraft: String,
     onChatDraftChange: (String) -> Unit,
     onSendChat: (String) -> Unit,
+    unreadChatCount: Int = 0,
+    onChatRead: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -147,6 +153,10 @@ fun RoomScreen(
 
     // The page's own fullscreen player (its fullscreen button, not ours).
     var siteFullscreen by remember { mutableStateOf(webView.isShowingSiteFullscreen()) }
+    val chatVisible = !siteFullscreen && (!fullscreen || chatOpen)
+    LaunchedEffect(chatVisible, unreadChatCount) {
+        if (chatVisible && unreadChatCount > 0) onChatRead()
+    }
 
     DisposableEffect(webView) {
         webView.onWebFullscreenChanged = { active -> siteFullscreen = active }
@@ -223,70 +233,23 @@ fun RoomScreen(
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-        if (siteFullscreen) {
-            // The page's own fullscreen player gets the whole window; the app
-            // gets out of its way entirely, including the touch blocker.
-            VideoPane(
-                webView = webView,
-                hasContent = hasContent,
-                blockTouches = false,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else if (fullscreen) {
-            BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-                val railWidth = ScreenShape.chatRailWidthDp(maxWidth.value.toInt()).dp
-                val split = ScreenShape.canSplitChat(maxWidth.value.toInt())
-                val rail by animateDpAsState(if (chatOpen) railWidth else 0.dp, tween(190), label = "Chat width")
-                FullscreenPlayer(
-                    webView = webView, player = playerState, hasContent = hasContent,
-                    statusMessage = statusMessage, onChoose = onOpenBrowser,
-                    onExit = ::toggleOrientation, onTogglePlay = onTogglePlay,
-                    onSeekBy = onSeekBy, onSeekTo = onSeekTo,
-                    modifier = Modifier.fillMaxSize().padding(end = if (split) rail else 0.dp),
-                    header = { keepVisible ->
-                        RoomTopBar(
-                            roomCode = roomCode,
-                            copied = copied,
-                            compact = true,
-                            chatOpen = chatOpen,
-                            partnerPresent = partnerPresent,
-                            relayReady = relayReady,
-                            partnerName = partnerName,
-                            onShare = shareCode,
-                            onBack = ::toggleOrientation,
-                            onCopy = {
-                                keepVisible()
-                                copyCode()
-                            },
-                            onOpenBrowser = onOpenBrowser,
-                            onToggleChat = {
-                                keepVisible()
-                                chatOpen = !chatOpen
-                            },
-                        )
-                    },
-                )
-                if (rail > 0.dp) {
-                    ChatPanel(
-                        messages = chatMessages,
-                        draft = chatDraft,
-                        onDraftChange = onChatDraftChange,
-                        onSend = onSendChat,
-                        partnerPresent = partnerPresent,
-                        onClose = { chatOpen = false },
-                        shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
-                        modifier = Modifier.align(Alignment.CenterEnd).width(railWidth).fillMaxHeight()
-                            .offset(x = railWidth - rail).displayCutoutPadding(),
-                    )
-                }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val portrait = !fullscreen && !siteFullscreen
+            val short = maxHeight < 500.dp
+            val videoHeight = minOf(maxWidth * (9f / 16f), maxHeight * if (short) .33f else .43f)
+            val width = maxWidth.value.toInt()
+            val railWidth = minOf(maxWidth, ScreenShape.chatRailWidthDp(width).dp)
+            val railOpen = fullscreen && chatVisible
+            val rail by animateDpAsState(if (railOpen) railWidth else 0.dp, tween(190), label = "Chat width")
+            // Animate only the rail. Resizing the web page on every frame also
+            // makes some adaptive players reconsider quality on every frame.
+            val videoSize = when {
+                portrait -> Modifier.height(videoHeight).aspectRatio(16f / 9f)
+                railOpen && ScreenShape.canSplitChat(width) -> Modifier.fillMaxSize().absolutePadding(left = railWidth)
+                else -> Modifier.fillMaxSize()
             }
-        } else {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                // adjustResize reduces the available height while typing. Keep
-                // the composer reachable and the video in the original aspect.
-                val short = maxHeight < 500.dp
-                val videoHeight = minOf(maxWidth * (9f / 16f), maxHeight * if (short) .33f else .43f)
-                Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (portrait) {
                     RoomTopBar(
                         roomCode = roomCode, copied = copied, compact = false, chatOpen = chatOpen,
                         partnerPresent = partnerPresent, relayReady = relayReady, partnerName = partnerName,
@@ -294,12 +257,39 @@ fun RoomScreen(
                         onCopy = copyCode,
                         onShare = shareCode, onOpenBrowser = onOpenBrowser,
                     )
-
-                    VideoPane(
-                        webView = webView, hasContent = hasContent,
-                        onChoose = onOpenBrowser, onRotate = ::toggleOrientation,
-                        modifier = Modifier.height(videoHeight).aspectRatio(16f / 9f),
+                }
+                // This AndroidView must stay at one composition site. Moving even
+                // the same WebView between parents can hide the document and
+                // pause its media. Only the bounds and the overlays change.
+                Box(videoSize.background(Color.Black)) {
+                    AndroidView(
+                        factory = { webView }, modifier = Modifier.fillMaxSize(), onReset = null,
+                        // The app reuses this view on returning from the browser.
+                        onRelease = { player -> (player.parent as? ViewGroup)?.removeView(player) },
                     )
+                    if (!siteFullscreen) {
+                        if (!hasContent) ChooseVideo(fullscreen, onOpenBrowser, ::toggleOrientation)
+                        if (fullscreen) {
+                            FullscreenControls(
+                                player = playerState, hasContent = hasContent, statusMessage = statusMessage,
+                                onExit = ::toggleOrientation, onTogglePlay = onTogglePlay,
+                                onSeekBy = onSeekBy, onSeekTo = onSeekTo,
+                                unreadChatCount = if (chatOpen) 0 else unreadChatCount,
+                                onShowChat = { chatOpen = true },
+                            ) { keepVisible ->
+                                RoomTopBar(
+                                    roomCode = roomCode, copied = copied, compact = true, chatOpen = chatOpen,
+                                    partnerPresent = partnerPresent, relayReady = relayReady, partnerName = partnerName,
+                                    onShare = shareCode, onBack = ::toggleOrientation,
+                                    onCopy = { keepVisible(); copyCode() }, onOpenBrowser = onOpenBrowser,
+                                    unreadChatCount = unreadChatCount,
+                                    onToggleChat = { keepVisible(); chatOpen = !chatOpen },
+                                )
+                            }
+                        } else if (hasContent) TouchBlocker()
+                    }
+                }
+                if (portrait) {
                     if (hasContent && !short) {
                         PlaybackController(
                             playing = !playerState.paused, positionMs = playerState.positionMs,
@@ -317,6 +307,15 @@ fun RoomScreen(
                         modifier = Modifier.weight(1f), partnerPresent = partnerPresent,
                     )
                 }
+            }
+            if (fullscreen && !siteFullscreen && rail > 0.dp) {
+                ChatPanel(
+                    messages = chatMessages, draft = chatDraft, onDraftChange = onChatDraftChange,
+                    onSend = onSendChat, partnerPresent = partnerPresent, onClose = { chatOpen = false },
+                    shape = AbsoluteRoundedCornerShape(topRight = 16.dp, bottomRight = 16.dp),
+                    modifier = Modifier.align(AbsoluteAlignment.CenterLeft).width(railWidth).fillMaxHeight()
+                        .absoluteOffset(x = rail - railWidth).displayCutoutPadding(),
+                )
             }
         }
     }
@@ -336,6 +335,7 @@ private fun RoomTopBar(
     onShare: () -> Unit,
     onOpenBrowser: () -> Unit,
     onToggleChat: () -> Unit = {},
+    unreadChatCount: Int = 0,
 ) {
     Row(
         modifier = Modifier
@@ -390,13 +390,7 @@ private fun RoomTopBar(
         }
 
         if (compact) {
-            IconButton(onClick = onToggleChat) {
-                Icon(
-                    imageVector = Icons.Default.Chat,
-                    contentDescription = if (chatOpen) "Hide chat" else "Show chat",
-                    tint = if (chatOpen) Violet else TextSecondary,
-                )
-            }
+            ChatButton(chatOpen, if (chatOpen) 0 else unreadChatCount, onToggleChat)
         } else if (relayReady) {
             IconButton(onClick = onShare) { Icon(Icons.Rounded.Share, "Share room code", tint = TextPrimary) }
         }
@@ -406,6 +400,28 @@ private fun RoomTopBar(
                 imageVector = Icons.Default.Language,
                 contentDescription = "Open browser",
                 tint = TextPrimary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChatButton(open: Boolean, unread: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    IconButton(onClick = onClick, modifier = modifier.semantics {
+        if (unread > 0) stateDescription = if (unread == 1) "1 unread message" else "$unread unread messages"
+    }) {
+        BadgedBox(badge = {
+            if (unread > 0) Badge(containerColor = Mint, contentColor = Ink) {
+                Text(if (unread > 9) "9+" else unread.toString())
+            }
+        }) {
+            Icon(
+                Icons.Default.Chat, if (open) "Hide chat" else "Show chat",
+                tint = when {
+                    unread > 0 -> Mint
+                    open -> Violet
+                    else -> TextSecondary
+                },
             )
         }
     }
@@ -434,17 +450,16 @@ private fun StatusBanner(message: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun FullscreenPlayer(
-    webView: PlayerWebView,
+private fun FullscreenControls(
     player: PlayerState,
     hasContent: Boolean,
     statusMessage: String?,
-    onChoose: () -> Unit,
     onExit: () -> Unit,
     onTogglePlay: () -> Unit,
     onSeekBy: (Long) -> Unit,
     onSeekTo: (Long) -> Unit,
-    modifier: Modifier = Modifier,
+    unreadChatCount: Int,
+    onShowChat: () -> Unit,
     header: @Composable (keepVisible: () -> Unit) -> Unit,
 ) {
     val playing = hasContent && !player.paused
@@ -465,13 +480,8 @@ private fun FullscreenPlayer(
         }
     }
 
-    Box(modifier) {
-        VideoPane(
-            webView = webView, hasContent = hasContent, wide = true,
-            onChoose = onChoose, onRotate = onExit,
-            onTap = { if (hasContent && !scrubbing) visible = !visible },
-            modifier = Modifier.fillMaxSize(),
-        )
+    Box(Modifier.fillMaxSize()) {
+        if (hasContent) TouchBlocker { if (!scrubbing) visible = !visible }
         AnimatedVisibility(
             visible = visible, enter = fadeIn(tween(150)), exit = fadeOut(tween(220)),
             modifier = Modifier.matchParentSize(),
@@ -522,62 +532,40 @@ private fun FullscreenPlayer(
                 }
             }
         }
+        // Keep a new reply reachable without dimming the movie or bringing
+        // back the full transport overlay.
+        if (!visible && unreadChatCount > 0) {
+            ChatButton(
+                open = false, unread = unreadChatCount, onClick = { keepVisible(); onShowChat() },
+                modifier = Modifier.align(Alignment.TopEnd).displayCutoutPadding().navigationBarsPadding()
+                    .padding(top = 4.dp, end = 12.dp).background(Color.Black.copy(.72f), CircleShape),
+            )
+        }
     }
 }
 
-/**
- * The video surface. Deliberately swallows touch so a stray tap never reaches
- * the site's own controls; an optional [onTap] reports a deliberate tap to the
- * room chrome instead.
- */
 @Composable
-private fun VideoPane(
-    webView: PlayerWebView,
-    hasContent: Boolean,
-    modifier: Modifier = Modifier,
-    onTap: (() -> Unit)? = null,
-    blockTouches: Boolean = true,
-    onChoose: (() -> Unit)? = null,
-    onRotate: (() -> Unit)? = null,
-    wide: Boolean = false,
-) {
-    Box(modifier = modifier.background(Color.Black)) {
-        AndroidView(
-            factory = { _ ->
-                // The same player survives screen and orientation changes.
-                webView.apply {
-                    (parent as? android.view.ViewGroup)?.removeView(this)
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
+private fun BoxScope.ChooseVideo(wide: Boolean, onChoose: () -> Unit, onRotate: () -> Unit) {
+    Image(
+        painterResource(R.drawable.movie_night), null,
+        Modifier.matchParentSize(), contentScale = ContentScale.Crop,
+    )
+    Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+        listOf(Ink.copy(.24f), Ink.copy(.5f), Ink),
+    )))
+    Button(
+        onClick = onChoose, modifier = Modifier.align(Alignment.Center).heightIn(min = 48.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = Ink),
+    ) {
+        Icon(Icons.Default.PlayCircle, null, Modifier.size(21.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Choose a video", style = CineType.Label)
+    }
+    IconButton(modifier = Modifier.align(Alignment.BottomEnd), onClick = onRotate) {
+        Icon(
+            if (wide) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+            if (wide) "Leave landscape" else "Watch in landscape", tint = TextPrimary,
         )
-
-        if (blockTouches) TouchBlocker(onTap = onTap)
-        if (!hasContent && onChoose != null) {
-            Image(
-                painterResource(R.drawable.movie_night), null,
-                Modifier.matchParentSize(), contentScale = ContentScale.Crop,
-            )
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                listOf(Ink.copy(.24f), Ink.copy(.5f), Ink),
-            )))
-            Button(
-                onClick = onChoose, modifier = Modifier.align(Alignment.Center).heightIn(min = 48.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = Ink),
-            ) {
-                Icon(Icons.Default.PlayCircle, null, Modifier.size(21.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Choose a video", style = CineType.Label)
-            }
-            if (onRotate != null) {
-                IconButton(modifier = Modifier.align(Alignment.BottomEnd), onClick = onRotate) {
-                    Icon(
-                        if (wide) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                        if (wide) "Leave landscape" else "Watch in landscape", tint = TextPrimary,
-                    )
-                }
-            }
-        }
     }
 }
 

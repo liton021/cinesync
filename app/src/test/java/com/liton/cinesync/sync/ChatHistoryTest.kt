@@ -66,6 +66,7 @@ class ChatHistoryTest {
             relay.inbox.emit(RoomEvent.Message(second))
             runCurrent()
             assertEquals(original, returning.state.value.chatMessages)
+            assertEquals(0, returning.state.value.unreadChatCount)
             assertFalse(returning.state.value.partnerPresent)
             returning.leave()
         }
@@ -89,6 +90,29 @@ class ChatHistoryTest {
         val lines = engine.state.value.chatMessages
         assertEquals(listOf("old", "new", "missed"), lines.map { it.text })
         assertEquals(listOf(false, true, false), lines.map { it.mine })
+        assertEquals(1, engine.state.value.unreadChatCount)
+    }
+
+    @Test
+    fun unreadCountsOnlyDistinctIncomingMessagesUntilReadOrLeaving() = runTest {
+        val relay = Relay()
+        val engine = SyncEngine(Player, relay, backgroundScope, "me", now = { 0L })
+        engine.joinRoom("ABCDEF")
+        runCurrent()
+        val reply = chat("them", "1", "Hello")
+        relay.inbox.emit(RoomEvent.Message(reply))
+        relay.inbox.emit(RoomEvent.Message(reply))
+        engine.sendChat("Hi")
+        relay.inbox.emit(RoomEvent.Message(chat("them", "2", "Ready?")))
+        runCurrent()
+        assertEquals(2, engine.state.value.unreadChatCount)
+        engine.markChatRead()
+        assertEquals(0, engine.state.value.unreadChatCount)
+        relay.inbox.emit(RoomEvent.Message(chat("them", "3", "Let's watch")))
+        runCurrent()
+        assertEquals(1, engine.state.value.unreadChatCount)
+        engine.leave()
+        assertEquals(0, engine.state.value.unreadChatCount)
     }
 
     @Test

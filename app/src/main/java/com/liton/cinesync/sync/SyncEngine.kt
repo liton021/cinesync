@@ -23,8 +23,10 @@ data class SyncUiState(
     val partnerPresent: Boolean = false,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val localPlayer: PlayerState = PlayerState(),
+    val waitingForPartner: Boolean = false,
     val partnerName: String? = null,
     val chatMessages: List<ChatMessage> = emptyList(),
+    val unreadChatCount: Int = 0,
     val manualMode: Boolean = false,
     val toast: String? = null,
     /**
@@ -68,6 +70,8 @@ class SyncEngine(
     private var lastPlaying = false
     private var lastRate = 1f
     private var pendingNudge = false
+    private var lastPeerReportAtMs: Long? = null
+    private var partnerStallAtMs: Long? = null
     private var heartbeatJob: Job? = null
     private var clockJob: Job? = null
     private var eventJob: Job? = null
@@ -75,7 +79,13 @@ class SyncEngine(
     private var messageJob: Job? = null
 
     fun setPlayerState(playerState: PlayerState) {
-        _state.value = _state.value.copy(localPlayer = playerState)
+        // A temporary local hold keeps the room's playing intent. Pressing
+        // Pause during the hold must cancel the eventual automatic resume.
+        val holding = _state.value.waitingForPartner && playerState.hooked
+        _state.value = _state.value.copy(
+            localPlayer = if (holding) playerState.copy(paused = false) else playerState,
+            waitingForPartner = holding,
+        )
         if (playerState.hooked && _state.value.manualMode) {
             _state.value = _state.value.copy(manualMode = false)
         }
@@ -150,6 +160,8 @@ class SyncEngine(
     }
 
     private fun resetPlayback() {
+        lastPeerReportAtMs = null
+        clearPartnerWait()
         lastLocalControlAt = null
         lastPositionAtMs = null
         lastPlaying = false
@@ -187,6 +199,7 @@ class SyncEngine(
     // A second tap or a heartbeat can arrive before the WebView reports the
     // first command. Use the requested position and pause state immediately.
     private fun recordControl(positionMs: Long, playing: Boolean, local: Boolean) {
+        clearPartnerWait()
         val time = now()
         if (local) lastLocalControlAt = time
         lastRoomPositionMs = positionMs
@@ -242,10 +255,17 @@ class SyncEngine(
 
     private fun appendChat(message: SyncMessage) {
         val line = message.toChat() ?: return
-        val current = _state.value.chatMessages
-        if (current.none { it.id == line.id }) {
-            _state.value = _state.value.copy(chatMessages = current + line)
+        val current = _state.value
+        if (current.chatMessages.none { it.id == line.id }) {
+            _state.value = current.copy(
+                chatMessages = current.chatMessages + line,
+                unreadChatCount = current.unreadChatCount + if (line.mine) 0 else 1,
+            )
         }
+    }
+
+    fun markChatRead() {
+        _state.value = _state.value.copy(unreadChatCount = 0)
     }
 
     private fun restoreChat(messages: List<SyncMessage>) {
@@ -253,8 +273,13 @@ class SyncEngine(
         val current = _state.value.chatMessages
         // A local send may precede the initial snapshot. On reconnect, only
         // append missed messages and keep the earlier conversation in place.
-        val combined = if (receivedHistory) current + history else history + current
-        _state.value = _state.value.copy(chatMessages = combined.distinctBy { it.id })
+        val combined = (if (receivedHistory) current + history else history + current).distinctBy { it.id }
+        // The initial snapshot is already read. A reconnect can include new
+        // replies that never arrived as live events.
+        val missed = if (receivedHistory) combined.drop(current.size).count { !it.mine } else 0
+        _state.value = _state.value.copy(
+            chatMessages = combined, unreadChatCount = _state.value.unreadChatCount + missed,
+        )
         receivedHistory = true
     }
 
@@ -291,11 +316,17 @@ class SyncEngine(
         heartbeatJob = scope.launch {
             while (isActive) {
                 delay(SyncConstants.HEARTBEAT_INTERVAL_MS)
+                val stall = partnerStallAtMs
+                if (stall != null && now() - stall >= SyncConstants.PRESENCE_TIMEOUT_MS) {
+                    clearPartnerWait(resume = true)
+                }
+                // Never echo a local hold as a room pause.
+                if (_state.value.waitingForPartner) continue
                 val p = _state.value.localPlayer
                 if (p.hooked) {
                     send(
                         MessageType.HEARTBEAT,
-                        Payload(pos = p.positionMs, playing = !p.paused, rate = p.rate, stalled = p.stalled),
+                        Payload(pos = p.positionMs, playing = !p.paused, rate = p.rate, stalled = p.stalled && !p.paused),
                     )
                 }
             }
@@ -307,7 +338,7 @@ class SyncEngine(
         driftJob = scope.launch {
             while (isActive) {
                 delay(1_000)
-                if (!_state.value.isConnected || _state.value.manualMode) continue
+                if (!_state.value.isConnected || _state.value.manualMode || partnerStallAtMs != null) continue
                 val atMs = lastPositionAtMs ?: continue
                 val expectedLocal = lastRoomPositionMs + if (lastPlaying) (now() - atMs) else 0L
                 val current = _state.value.localPlayer
@@ -377,7 +408,7 @@ class SyncEngine(
             MessageType.STATE,
             Payload(
                 url = url,
-                pos = local.positionMs.takeIf { local.hooked && !local.stalled },
+                pos = local.positionMs.takeIf { local.hooked && !local.stalled && !state.waitingForPartner },
                 playing = !local.paused,
                 rate = local.rate,
                 stalled = local.stalled,
@@ -389,7 +420,10 @@ class SyncEngine(
         when (event) {
             is RoomEvent.ChatHistory -> restoreChat(event.messages)
             is RoomEvent.Message -> handleMessage(event.message)
-            is RoomEvent.PartnerPresence -> _state.value = _state.value.copy(partnerPresent = event.present)
+            is RoomEvent.PartnerPresence -> {
+                if (!event.present) clearPartnerWait(resume = true)
+                _state.value = _state.value.copy(partnerPresent = event.present)
+            }
             is RoomEvent.Status -> _state.value = _state.value.copy(
                 connectionStatus = event.status,
                 isConnected = event.status == ConnectionStatus.CONNECTED,
@@ -413,7 +447,10 @@ class SyncEngine(
                     if (_state.value.contentUrl == null) send(MessageType.STATE_REQ) else sendState()
                 }
             }
-            MessageType.BYE -> _state.value = _state.value.copy(partnerPresent = false)
+            MessageType.BYE -> {
+                clearPartnerWait(resume = true)
+                _state.value = _state.value.copy(partnerPresent = false)
+            }
             MessageType.URL -> {
                 val url = p.url?.take(4096) ?: return
                 if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
@@ -444,21 +481,7 @@ class SyncEngine(
                     else -> player.send(PlayerCommand.SeekTo(target, playing))
                 }
             }
-            MessageType.HEARTBEAT, MessageType.BUFFERING -> {
-                val sentAt = localSendTime(msg, now())
-                // A heartbeat already in flight must not undo a newer seek.
-                if (sentAt <= (lastPositionAtMs ?: -1L)) return
-                if (p.stalled == true) {
-                    if (!_state.value.localPlayer.paused) player.send(PlayerCommand.Pause)
-                    _state.value = _state.value.copy(toast = "Waiting for partner's video")
-                    return
-                }
-                if (_state.value.roomRole != RoomRole.Guest) return
-                lastRoomPositionMs = p.pos ?: return
-                lastPositionAtMs = sentAt
-                lastPlaying = p.playing ?: false
-                if (p.rate != null) lastRate = p.rate
-            }
+            MessageType.HEARTBEAT, MessageType.BUFFERING -> handlePlayerReport(msg)
             MessageType.STATE_REQ -> launch { sendState() }
             MessageType.STATE -> {
                 if (_state.value.roomRole == RoomRole.Host && _state.value.contentUrl != null) return
@@ -493,6 +516,47 @@ class SyncEngine(
             MessageType.AGENT_MISSING -> _state.value = _state.value.copy(manualMode = true)
             MessageType.CHAT -> appendChat(msg)
             MessageType.AGENT_READY, MessageType.SYNC_SUGGEST, MessageType.FOLLOW -> Unit
+        }
+    }
+
+    private fun handlePlayerReport(msg: SyncMessage) {
+        val receivedAt = now()
+        val sentAt = localSendTime(msg, receivedAt)
+        // Neither an in-flight heartbeat nor an older stall may undo a control.
+        if (sentAt <= (lastPositionAtMs ?: -1L) || sentAt <= (lastPeerReportAtMs ?: -1L)) return
+        lastPeerReportAtMs = sentAt
+        val p = msg.payload
+        if (p.stalled == true && p.playing != false) {
+            // A resize, seek or quality switch can briefly drain the decoder.
+            // Only wait when a second heartbeat confirms a sustained stall.
+            val previous = partnerStallAtMs
+            partnerStallAtMs = receivedAt
+            val state = _state.value
+            if (previous != null && receivedAt - previous < SyncConstants.PRESENCE_TIMEOUT_MS &&
+                !state.waitingForPartner && state.localPlayer.hooked && !state.localPlayer.paused && !state.localPlayer.stalled
+            ) {
+                _state.value = state.copy(waitingForPartner = true)
+                player.send(PlayerCommand.Pause)
+            }
+            return
+        }
+        val playing = p.playing != false
+        clearPartnerWait(resume = playing, target = p.pos?.let { it + (receivedAt - sentAt) })
+        if (_state.value.roomRole != RoomRole.Guest) return
+        lastRoomPositionMs = p.pos ?: return
+        lastPositionAtMs = sentAt
+        lastPlaying = playing
+        if (p.rate != null) lastRate = p.rate
+    }
+
+    private fun clearPartnerWait(resume: Boolean = false, target: Long? = null) {
+        partnerStallAtMs = null
+        if (!_state.value.waitingForPartner) return
+        _state.value = _state.value.copy(waitingForPartner = false)
+        if (resume) {
+            // A lost connection has no fresh position to extrapolate from.
+            if (target == null) lastPositionAtMs = null
+            player.send(if (target == null) PlayerCommand.Play else PlayerCommand.PlayAt(target))
         }
     }
 

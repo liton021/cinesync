@@ -176,10 +176,8 @@ class PlayerWebView @JvmOverloads constructor(
                 }
                 siteCustomView = view
                 siteCustomViewCallback = callback
-                // INVISIBLE, not GONE: keeping the WebView measured means the
-                // page's viewport does not change, so its player never thinks
-                // it was hidden and paused.
-                webView.visibility = View.INVISIBLE
+                // The custom surface covers the original view. Hiding the
+                // WebView can fire a page visibility change and pause media.
                 addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
                 onWebFullscreenChanged?.invoke(true)
             }
@@ -303,10 +301,7 @@ class PlayerWebView @JvmOverloads constructor(
         val callback = siteCustomViewCallback
         siteCustomView = null
         siteCustomViewCallback = null
-        if (view != null) {
-            removeView(view)
-            webView.visibility = View.VISIBLE
-        }
+        if (view != null) removeView(view)
         if (invokeCallback) {
             try {
                 callback?.onCustomViewHidden()
