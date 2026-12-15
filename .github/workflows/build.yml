@@ -113,23 +113,31 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 34
+          # ATD images strip the apps and services a UI test never touches,
+          # which keeps the emulator responsive on a shared CI runner.
+          target: google_atd
           arch: x86_64
           profile: pixel_4
-          ram-size: 3072M
+          ram-size: 2048M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader -noaudio -no-boot-anim -no-snapshot -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -no-snapshot -camera-back none -no-metrics
           script: |
+            free -h
             adb shell wm size 720x1600
             adb shell wm density 320
             adb shell settings put secure show_ime_with_hard_keyboard 1
             adb install -t app/build/outputs/apk/debug/app-x86_64-debug.apk
             adb install -t $(find app/build/outputs/apk/androidTest/debug -name '*.apk' | head -1)
             adb shell am instrument -w -r com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-results.txt
-            adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots || (timeout 15s adb wait-for-device && adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots) || echo '::warning::Screenshot transfer failed'
+            adb logcat -d -b crash -t 200 > phone-crash.txt || true
+            adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots || (timeout 60s adb wait-for-device && adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots) || echo '::warning::Screenshot transfer failed'
             grep -Eq '^OK \([1-9][0-9]* tests?\)' phone-results.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: phone-screenshots
-          path: screenshots
+          path: |
+            screenshots
+            phone-results.txt
+            phone-crash.txt
           if-no-files-found: warn
