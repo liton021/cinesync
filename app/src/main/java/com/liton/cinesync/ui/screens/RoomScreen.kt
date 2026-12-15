@@ -485,11 +485,13 @@ private fun FullscreenPlayer(
             ) {
                 // When a landscape keyboard is open the remaining video can be
                 // shorter than the controls. Keep playback reachable in one row.
-                val short = maxHeight < 188.dp
+                // Capture the size first: ColumnScope hides outer layout scopes.
+                val available = maxHeight
+                val short = available < 188.dp
                 if (!short || !hasContent) {
                     Column(Modifier.align(Alignment.TopCenter).padding(top = 4.dp)) {
                         header(::keepVisible)
-                        if (statusMessage != null && maxHeight >= 295.dp) {
+                        if (statusMessage != null && available >= 295.dp) {
                             Text(
                                 statusMessage, Modifier.padding(horizontal = 16.dp).background(Ink.copy(.8f), RoundedCornerShape(10.dp))
                                     .padding(horizontal = 12.dp, vertical = 5.dp),
