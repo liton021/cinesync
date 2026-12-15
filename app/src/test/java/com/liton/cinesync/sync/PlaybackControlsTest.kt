@@ -23,6 +23,7 @@ class PlaybackControlsTest {
     private class Phone(test: TestScope, uptimeMs: Long) : PlayerHost, RoomTransport {
         val engine = SyncEngine(this, this, test.backgroundScope, now = { uptimeMs + test.testScheduler.currentTime })
         val commands = mutableListOf<PlayerCommand>()
+        val reports = mutableListOf<Payload>()
         override fun send(command: PlayerCommand) { commands += command }
         override fun load(url: String) = Unit
 
@@ -36,6 +37,7 @@ class PlaybackControlsTest {
         override suspend fun openAsHost(code: String) = Result.success(Unit)
         override suspend fun joinAsGuest(code: String, hostAddress: String) = Result.success(Unit)
         override suspend fun send(message: SyncMessage) {
+            if (message.type == MessageType.HEARTBEAT) reports += message.payload
             if (message.type == MessageType.CLOCK_REP) delay(clockReplyDelayMs)
             delay(latencyMs)
             peer.inbox.emit(RoomEvent.Message(message))
@@ -151,6 +153,43 @@ class PlaybackControlsTest {
         guest.setPlayerState(room.playing.copy(positionMs = 124_100))
         advanceTimeBy(1_000)
         assertTrue(room.guest.commands.toString(), room.guest.commands.isEmpty())
+    }
+
+    @Test
+    fun anUnrequestedPagePauseLastingSeveralHeartbeatsCannotStopThePartner() = runTest {
+        val room = Room(this)
+        room.watchTogether()
+        repeat(7) { second ->
+            // The host page stays paused through a portrait layout change.
+            room.host.engine.setPlayerState(room.playing.copy(paused = true))
+            room.guest.engine.setPlayerState(room.playing.copy(positionMs = 120_000L + second * 1000))
+            advanceTimeBy(1000)
+        }
+        assertTrue(room.guest.commands.toString(), room.guest.commands.isEmpty())
+        assertTrue(room.host.reports.none { it.playing == false })
+        room.host.engine.togglePlayback()
+        runCurrent()
+        assertEquals(PlayerCommand.Play, room.host.commands.last())
+        assertEquals(PlayerCommand.PlayAt(120_000L), room.guest.commands.last())
+    }
+
+    @Test
+    fun hostReportingPausedWhileGuestPlayIsInTransitCannotUndoPlay() = runTest {
+        val room = Room(this)
+        room.watchTogether()
+        room.host.engine.togglePlayback()
+        runCurrent()
+        advanceTimeBy(1_900)
+        room.guest.latencyMs = 3_000
+        room.guest.engine.togglePlayback()
+        runCurrent()
+        repeat(3) { second ->
+            room.guest.engine.setPlayerState(room.playing.copy(positionMs = 120_000L + second * 1000))
+            advanceTimeBy(1_000)
+        }
+        runCurrent()
+        assertEquals(listOf(PlayerCommand.PauseAt(120_000L), PlayerCommand.Play), room.guest.commands)
+        assertEquals(PlayerCommand.PlayAt(123_000L), room.host.commands.last())
     }
 
     @Test

@@ -16,15 +16,24 @@ import com.liton.cinesync.R
 import com.liton.cinesync.data.AdBlockMode
 import com.liton.cinesync.data.RoomHistoryEntry
 import com.liton.cinesync.sync.ChatMessage
+import com.liton.cinesync.sync.MessageType
 import com.liton.cinesync.sync.PlayerCommand
+import com.liton.cinesync.sync.PlayerHost
 import com.liton.cinesync.sync.PlayerState
+import com.liton.cinesync.sync.SyncEngine
+import com.liton.cinesync.sync.SyncMessage
+import com.liton.cinesync.sync.signaling.RoomEvent
+import com.liton.cinesync.sync.signaling.RoomTransport
 import com.liton.cinesync.ui.screens.BrowserScreen
 import com.liton.cinesync.ui.screens.HomeScreen
 import com.liton.cinesync.ui.screens.NameSetupScreen
 import com.liton.cinesync.ui.screens.RoomScreen
 import com.liton.cinesync.ui.screens.SettingsScreen
 import com.liton.cinesync.ui.theme.CinesyncTheme
+import com.liton.cinesync.web.AgentEventListener
 import com.liton.cinesync.web.PlayerWebView
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -204,12 +213,32 @@ class PhoneLayoutTest {
         compose.runOnIdle { check(!leftRoom && paused && position == seeks.single()) }
     }
 
+    private class Relay : RoomTransport by LocalRoomTransport() {
+        private val inbox = MutableSharedFlow<RoomEvent>(extraBufferCapacity = 32)
+        lateinit var other: Relay
+        var heartbeats = 0
+        override fun events() = inbox
+        override suspend fun send(message: SyncMessage) {
+            if (message.type == MessageType.HEARTBEAT) heartbeats++
+            other.inbox.emit(RoomEvent.Message(message))
+        }
+    }
+
     @Test fun playingVideoKeepsAdvancingThroughFullscreenAndBack() {
         lateinit var player: PlayerWebView
         var detaches = 0
-        var paused by mutableStateOf(false)
+        val hostRelay = Relay()
+        val guestRelay = Relay()
+        hostRelay.other = guestRelay
+        guestRelay.other = hostRelay
+        val guestCommands = mutableListOf<PlayerCommand>()
+        val guestPlayer = object : PlayerHost {
+            override fun load(url: String) = Unit
+            override fun send(command: PlayerCommand) { guestCommands += command }
+        }
         compose.setContent {
-            val context = LocalContext.current
+            val context = LocalContext.current.applicationContext
+            val scope = rememberCoroutineScope()
             val view = remember {
                 PlayerWebView(context).apply {
                     player = this
@@ -217,30 +246,66 @@ class PhoneLayoutTest {
                         override fun onViewAttachedToWindow(v: View) = Unit
                         override fun onViewDetachedFromWindow(v: View) { detaches++ }
                     })
-                    setCinemaMode(true)
-                    // A real HTML video track, generated offline by the WebView.
-                    webView().loadDataWithBaseURL("https://fixture.test/", """
-                        <video muted playsinline></video><script>
-                        const v = document.querySelector('video');
-                        const canvas = document.createElement('canvas');
-                        const ctx = canvas.getContext('2d');
-                        setInterval(() => ctx.fillRect(0, 0, 100, 100), 100);
-                        v.srcObject = canvas.captureStream(10);
-                        v.play();
-                        </script>
-                    """.trimIndent(), "text/html", "UTF-8", null)
                 }
             }
-            DisposableEffect(view) { onDispose { view.destroy() } }
+            val host = remember { SyncEngine(view, hostRelay, scope) }
+            val guest = remember { SyncEngine(guestPlayer, guestRelay, scope) }
+            val state by host.state.collectAsState()
+            LaunchedEffect(view) {
+                host.createRoom("VX9ZNT")
+                guest.joinRoom("VX9ZNT")
+                guest.setPlayerState(PlayerState(hooked = true, paused = false))
+                view.setAgentListener(object : AgentEventListener {
+                    override fun onPlayerState(state: PlayerState) = host.setPlayerState(state)
+                    override fun onAgentReady(hooks: Int) = Unit
+                    override fun onAgentMissing(reason: String) = Unit
+                    override fun onBuffering(stalled: Boolean) = Unit
+                    override fun onPlaybackBlocked(reason: String) = Unit
+                    override fun onCinemaStatus(enabled: Boolean, available: Boolean) = Unit
+                    override fun onCinemaUnavailable(reason: String) = Unit
+                    override fun onAgentLog(level: String, message: String) = Unit
+                })
+                view.setCinemaMode(true)
+                view.setSiteVolumeMax(true)
+                // Model a responsive site that collapses its player when the
+                // viewport shrinks and pauses every subsequent play attempt.
+                view.webView().loadDataWithBaseURL("https://fixture.test/", """
+                    <meta name="viewport" content="width=device-width,initial-scale=1">
+                    <video playsinline></video><script>
+                    const v = document.querySelector('video');
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d');
+                    setInterval(() => ctx.fillRect(0, 0, 100, 100), 100);
+                    v.srcObject = canvas.captureStream(10);
+                    let widest = innerWidth;
+                    let interruptions = 0;
+                    function checkSurface() {
+                      widest = Math.max(widest, innerWidth);
+                      if (innerWidth < widest * 0.7 || interruptions > 0) {
+                        if (interruptions > 0) interruptions--;
+                        v.pause();
+                      }
+                    }
+                    window.addEventListener('resize', checkSurface);
+                    v.addEventListener('playing', checkSurface);
+                    v.play();
+                    </script>
+                """.trimIndent(), "text/html", "UTF-8", null)
+                while (true) {
+                    delay(1500)
+                    view.send(PlayerCommand.GetState)
+                }
+            }
+            DisposableEffect(view) { onDispose { host.leave(); guest.leave(); view.destroy() } }
             var orientation by remember { mutableStateOf<Int?>(null) }
             CinesyncTheme {
                 RoomScreen(
                     roomCode = "VX9ZNT", webView = view, hasContent = true,
-                    playerState = PlayerState(paused = paused, hooked = true),
+                    playerState = state.localPlayer,
                     statusMessage = null, chatMessages = emptyList(), partnerPresent = true,
                     partnerName = "Sam", relayReady = true, orientationLock = orientation,
                     onOrientationLockChange = { orientation = it }, onBack = { error("Left the room") },
-                    onOpenBrowser = {}, onTogglePlay = { paused = !paused; view.send(PlayerCommand.Pause) },
+                    onOpenBrowser = {}, onTogglePlay = host::togglePlayback,
                     onSeekBy = {}, onSeekTo = {}, chatDraft = "", onChatDraftChange = {}, onSendChat = {},
                 )
             }
@@ -259,18 +324,33 @@ class PhoneLayoutTest {
             compose.waitForIdle()
             assertEquals(0, detaches)
         }
-        compose.waitUntil(10_000) { position() > 0.2 }
-        for (enter in listOf(true, false)) {
+        fun assertAdvancing(seconds: Double) {
             val before = position()
-            rotate(enter)
-            compose.waitUntil(5_000) { position() > before + 0.3 }
+            compose.waitUntil(10_000) { position() > before + seconds }
             assertEquals("false", js("v.paused"))
+        }
+        compose.waitUntil(10_000) { position() > 0.6 }
+        rotate(true)
+        assertAdvancing(0.5)
+        rotate(false)
+        assertAdvancing(4.5)
+        compose.runOnIdle {
+            check(hostRelay.heartbeats >= 2)
+            check(guestCommands.none { it is PlayerCommand.PauseAt || it is PlayerCommand.SeekTo && !it.resumePlaying })
         }
         compose.onNodeWithContentDescription("Pause").performClick()
         compose.waitUntil(5_000) { js("v.paused") == "true" }
         rotate(true)
         rotate(false)
         assertEquals("true", js("v.paused"))
+        js("interruptions = 2")
+        compose.onNodeWithContentDescription("Play").performClick()
+        assertAdvancing(3.0)
+        assertEquals("0", js("interruptions"))
+        compose.runOnIdle {
+            assertEquals(1, guestCommands.count { it is PlayerCommand.PauseAt })
+            assertEquals(1, guestCommands.count { it is PlayerCommand.PlayAt })
+        }
     }
 
     @Test fun openPastedLinkInRoom() {
