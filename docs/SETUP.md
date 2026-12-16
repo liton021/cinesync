@@ -83,10 +83,13 @@ stores pending chats before trying the network.
    {
      "rules": {
        "rooms": {
-         "$code": {
-           ".read": "auth != null && data.child('meta/authMembers').child(auth.uid).exists()",
-           ".write": "auth != null && (data.child('meta/authMembers').child(auth.uid).exists() || (!data.exists() && newData.child('meta/authMembers').child(auth.uid).exists()) || (!data.child('meta/authMembers').child(auth.uid).exists() && newData.child('meta/authMembers').child(auth.uid).exists() && data.child('meta/members').numChildren() < 2))",
-           ".validate": "!newData.exists() || (newData.child('meta/members').numChildren() <= 2 && newData.child('meta/authMembers').numChildren() <= 2)"
+          "$code": {
+            ".read": "auth != null && data.child('meta/authMembers').child(auth.uid).exists()",
+            ".write": "auth != null && (data.child('meta/authMembers').child(auth.uid).exists() || (!data.exists() && newData.child('meta/authMembers').child(auth.uid).exists()) || (!data.child('meta/authMembers').child(auth.uid).exists() && newData.child('meta/authMembers').child(auth.uid).exists() && data.child('meta/members').numChildren() < 2))",
+            ".validate": "!newData.exists() || (newData.child('meta/members').numChildren() <= 2 && newData.child('meta/authMembers').numChildren() <= 2)",
+            "meta": {
+              ".read": "auth != null && (!data.exists() || data.child('authMembers').child(auth.uid).exists() || data.child('members').numChildren() < 2)"
+            }
          }
        }
      }
