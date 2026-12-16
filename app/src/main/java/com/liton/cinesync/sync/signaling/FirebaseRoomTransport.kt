@@ -132,13 +132,17 @@ internal class FirebaseRoomTransport(
                 val offset = db.getReference(".info/serverTimeOffset").get().awaitResult().value as? Number
                 active.offsetMs = offset?.toLong() ?: 0L
                 active.openedAtMs = active.serverNow()
-                active.saved = listOfNotNull(readState(room.child("playback").get().awaitResult()), cache.roomState(code))
-                    .maxByOrNull { it.updatedAtMs }
+                val remoteState = readState(room.child("playback").get().awaitResult())
+                val cachedState = cache.roomState(code)
+                active.saved = listOfNotNull(remoteState, cachedState).maxByOrNull { it.updatedAtMs }
                 active.saved?.let { cache.saveRoomState(code, it) }
                 refreshPartner(active, active.presence.get().awaitResult())
                 migrateLegacyChat(room, meta)
                 session = active
                 _status.value = ConnectionStatus.CONNECTED
+                if (cachedState != null && (remoteState == null || cachedState.updatedAtMs > remoteState.updatedAtMs)) {
+                    saveRoomState(cachedState)
+                }
             }
             Result.success(Unit)
         } catch (error: TimeoutCancellationException) {
@@ -161,7 +165,6 @@ internal class FirebaseRoomTransport(
         active.saved = snapshot
         scope.launch {
             cache.saveRoomState(active.code, snapshot)
-            if (!active.connected) return@launch
             try {
                 active.room.child("playback").transact { current ->
                     val previous = (current.child("updatedAtMs").value as? Number)?.toLong() ?: 0L
@@ -264,7 +267,6 @@ internal class FirebaseRoomTransport(
         }
         val chatCollector = launch(Dispatchers.IO) {
             for (snapshot in snapshots) {
-                val cached = cache.chats(active.code).associateBy { it.id }
                 val rows = snapshot.children.mapNotNull { child ->
                     val message = decodeMessage(child.value) ?: return@mapNotNull null
                     if (message.type != MessageType.CHAT || message.payload.text.isNullOrBlank()) return@mapNotNull null
@@ -273,7 +275,7 @@ internal class FirebaseRoomTransport(
                     val delivered = child.child("deliveredBy").children.any { it.key != message.from }
                     val delivery = when {
                         !mine || delivered -> ChatDelivery.DELIVERED
-                        else -> cached[id]?.delivery ?: ChatDelivery.SENT
+                        else -> ChatDelivery.SENT
                     }
                     StoredChat(message, delivery, child.key!!,
                         (child.child("createdAtMs").value as? Number)?.toLong() ?: 0L)
