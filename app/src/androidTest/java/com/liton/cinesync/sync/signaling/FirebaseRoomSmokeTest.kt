@@ -71,6 +71,7 @@ class FirebaseRoomSmokeTest {
                 created.exceptionOrNull()?.let { Log.e("CineSyncRelaySmoke", "Room creation failed", it) }
                 assertTrue("Create room failed: ${created.exceptionOrNull()}", created.isSuccess)
                 assertEquals(RoomRole.Host, host.transport.roomRole)
+                assertEquals(1L, room.child("meta/members").get().awaitResult().childrenCount)
 
                 val guest = phone("guest")
                 val joined = guest.transport.joinAsGuest(code, "")

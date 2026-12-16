@@ -112,7 +112,12 @@ internal class FirebaseRoomTransport(
                 val meta = room.child("meta").transact { data ->
                     val hostId = data.child("hostId").value as? String
                     if (hostId == null) {
-                        if (!create) return@transact false
+                        if (!create) {
+                            // The transaction cache can be cold even after get().
+                            // Commit a no-op once so the server supplies its snapshot
+                            // instead of treating null local data as a missing room.
+                            return@transact true
+                        }
                         data.child("hostId").value = clientId
                         data.child("createdAt").value = ServerValue.TIMESTAMP
                     }
@@ -129,6 +134,7 @@ internal class FirebaseRoomTransport(
                     data.child("protocol").value = 2
                     true
                 } ?: error("This room already belongs to two phones")
+                require(meta.exists()) { "Room $code was not found" }
                 val role = if (meta.child("hostId").value == clientId) RoomRole.Host else RoomRole.Guest
                 val active = Session(code, room, role)
                 step = "connection status"
