@@ -101,8 +101,19 @@ stores pending chats before trying the network.
    caps membership at two phones. Do not use the former test rules with public
    rooms: they allowed unauthenticated reads and writes.
 
+   **Upgrading existing rooms:** rooms created before v0.5.0 only have
+   `meta/members`, not the anonymous `meta/authMembers` entries these rules
+   require. Enable Anonymous Auth first, then open each existing room once from
+   both phones while the previous rules are still active. That records both
+   UIDs; apply the rules above afterwards. If a room was only opened by one
+   phone before the rules changed, create a new room code instead.
+
 6. Rebuild and install the matching ABI variant on each phone. The config asset must
    be present at build time.
+
+If room creation reports **Enable Anonymous Authentication in the Firebase
+Console**, the sign-in provider is still disabled or the API key belongs to a
+different project.
 
 The app stores the room URL and last position under `/rooms/<CODE>/playback` and
 restores it paused when no partner is present. Live playback state takes priority

@@ -121,7 +121,7 @@ jobs:
           target: google_atd
           arch: x86_64
           profile: pixel_4
-          ram-size: 2048M
+          ram-size: 4096M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -no-snapshot -camera-back none -no-metrics
           script: |
@@ -131,7 +131,25 @@ jobs:
             adb shell settings put secure show_ime_with_hard_keyboard 1
             adb install -t app/build/outputs/apk/debug/app-x86_64-debug.apk
             adb install -t $(find app/build/outputs/apk/androidTest/debug -name '*.apk' | head -1)
-            adb shell am instrument -w -r com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-results.txt
+            run_tests() {
+              adb shell am instrument -w -r com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-results.txt
+              grep -Eq '^OK \([1-9][0-9]* tests?\)' phone-results.txt
+            }
+            run_tests || {
+              # The emulator occasionally kills the instrumentation process
+              # before any test reports a failure. Retry that case once so a
+              # transient crash does not hide the suite result.
+              if grep -q 'Process crashed' phone-results.txt; then
+                cp phone-results.txt phone-results-attempt1.txt
+                adb logcat -d -b crash -t 200 > phone-crash-attempt1.txt || true
+                echo '::warning::Instrumentation process crashed; retrying once'
+                adb shell am force-stop com.liton.cinesync.debug
+                sleep 2
+                run_tests
+              else
+                false
+              fi
+            }
             adb logcat -d -b crash -t 200 > phone-crash.txt || true
             adb logcat -d -s chromium AndroidRuntime TestRunner > phone-player.txt || true
             adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots || (timeout 60s adb wait-for-device && adb pull /sdcard/Android/data/com.liton.cinesync.debug/files/screenshots) || echo '::warning::Screenshot transfer failed'
@@ -143,6 +161,8 @@ jobs:
           path: |
             screenshots
             phone-results.txt
+            phone-results-attempt1.txt
             phone-crash.txt
+            phone-crash-attempt1.txt
             phone-player.txt
           if-no-files-found: warn
