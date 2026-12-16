@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -27,8 +28,9 @@ import org.junit.Test
 class SyncEngineUrlTest {
 
     private class FakePlayer : PlayerHost {
-        val commands = mutableListOf<PlayerCommand>()
-        val loads = mutableListOf<String>()
+        // The engine writes from its own dispatcher while the test reads.
+        val commands = CopyOnWriteArrayList<PlayerCommand>()
+        val loads = CopyOnWriteArrayList<String>()
         override fun send(command: PlayerCommand) { commands += command }
         override fun load(url: String) { loads += url }
         fun lastSeek(): PlayerCommand.SeekTo? = commands.filterIsInstance<PlayerCommand.SeekTo>().lastOrNull()
