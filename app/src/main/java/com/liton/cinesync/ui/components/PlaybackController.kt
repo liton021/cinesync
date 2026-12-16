@@ -22,50 +22,16 @@ import com.liton.cinesync.ui.theme.*
 import kotlin.math.roundToLong
 
 @Composable
-fun PlaybackController(
-    playing: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    onSeekBy: (Long) -> Unit,
-    onTogglePlay: () -> Unit,
-    onToggleLandscape: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        if (durationMs > 0L) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 6.dp).padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(playTime(positionMs), style = CineType.Caption, color = TextPrimary, maxLines = 1)
-                LinearProgressIndicator(
-                    progress = { progress }, modifier = Modifier.weight(1f).height(4.dp).clip(CircleShape),
-                    color = Violet, trackColor = InkBorder,
-                )
-                Text(playTime(durationMs), style = CineType.Caption, color = TextSecondary, maxLines = 1)
-            }
-        }
-        Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-            TransportButtons(playing, onSeekBy, onTogglePlay, Modifier.padding(horizontal = 48.dp))
-            IconButton(onClick = onToggleLandscape, modifier = Modifier.align(Alignment.CenterEnd)) {
-                Icon(Icons.Rounded.Fullscreen, "Watch in landscape", Modifier.size(27.dp), tint = TextSecondary)
-            }
-        }
-    }
-}
-
-@Composable
 internal fun TransportButtons(
     playing: Boolean,
     onSeekBy: (Long) -> Unit,
     onTogglePlay: () -> Unit,
     modifier: Modifier = Modifier,
     fullscreen: Boolean = false,
+    overlay: Boolean = false,
 ) {
     val side = if (fullscreen) 52.dp else 48.dp
-    val shade = if (fullscreen) Color.Black.copy(.54f) else Color.Transparent
+    val shade = if (overlay) Color.Black.copy(.54f) else Color.Transparent
     val button = Modifier.size(side).background(shade, CircleShape)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
@@ -77,7 +43,7 @@ internal fun TransportButtons(
             }
             FilledIconButton(
                 onClick = onTogglePlay, modifier = Modifier.size(if (fullscreen) 68.dp else 54.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (fullscreen) TextPrimary else Violet, contentColor = Ink),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (overlay) TextPrimary else Violet, contentColor = Ink),
             ) {
                 Crossfade(playing, animationSpec = tween(160), label = "Playback") { active ->
                     Icon(
@@ -96,12 +62,13 @@ internal fun TransportButtons(
 /** One room seek on release. Incoming player ticks must not move a finger's preview. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FullscreenTimeline(
+internal fun PlaybackTimeline(
     positionMs: Long,
     durationMs: Long,
     onSeekTo: (Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
-    onExit: () -> Unit,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var preview by remember(durationMs) { mutableStateOf<Float?>(null) }
@@ -109,9 +76,9 @@ internal fun FullscreenTimeline(
     val progress = if (durationMs > 0L) (shown.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
-            modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp),
+            modifier.fillMaxWidth().padding(start = if (fullscreen) 20.dp else 8.dp, end = 0.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 10.dp else 6.dp),
         ) {
             Text(playTime(shown), style = CineType.Caption, color = TextPrimary, maxLines = 1)
             if (durationMs > 0L) {
@@ -136,8 +103,11 @@ internal fun FullscreenTimeline(
                 )
                 Text(playTime(durationMs), style = CineType.Caption, color = TextPrimary, maxLines = 1)
             } else Spacer(Modifier.weight(1f))
-            IconButton(onClick = onExit) {
-                Icon(Icons.Rounded.FullscreenExit, "Leave landscape", Modifier.size(28.dp), tint = TextPrimary)
+            IconButton(onClick = onToggleFullscreen) {
+                Icon(
+                    if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                    if (fullscreen) "Leave landscape" else "Watch in landscape", Modifier.size(28.dp), tint = TextPrimary,
+                )
             }
         }
     }

@@ -43,8 +43,8 @@ Download one standalone APK per phone from the run's artifacts. Choose
 From the repository root:
 
 ```bash
-git tag -a v0.5.1 -m 'CineSync v0.5.1'
-git push origin v0.5.1
+git tag -a v0.5.5 -m 'CineSync v0.5.5'
+git push origin v0.5.5
 ```
 
 Use the tag matching `versionName` in `app/build.gradle.kts`. The Release
@@ -52,7 +52,7 @@ workflow tests the app, builds signed APKs, verifies the packages, versions and
 architectures, then publishes them with `SHA256SUMS.txt` on GitHub Releases.
 
 For installable signed APKs on a branch, run
-`gh workflow run release.yml --ref <branch> -f version=v0.5.1 -f publish=false`.
+`gh workflow run release.yml --ref <branch> -f version=v0.5.5 -f publish=false`.
 This stores each APK and the checksums as individual Actions artifacts. Pushing
 a version tag still publishes the release.
 

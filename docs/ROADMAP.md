@@ -137,6 +137,15 @@ room reads and writes for testing only.
 - [x] Explain access errors, missing/full rooms and timeouts without blaming every failure on internet connectivity.
 - [x] Add an opt-in Android SDK test for live room creation, reopening and chat delivery.
 
+## v0.5.5 — More space for chat
+
+- [x] Move room information and playback controls into the 16:9 portrait video.
+- [x] Give the chat panel all remaining portrait space below the picture.
+- [x] Hide overlays after three idle seconds, and keep them visible during held touches and timeline scrubbing.
+- [x] Add a draggable portrait timeline with one shared seek on release.
+- [x] Remove the room back arrow and confirm before Android Back leaves the room.
+- [x] Preserve fullscreen chat, video attachment and playback state through rotation.
+
 ## Future
 
 - [ ] Voice chat (WebRTC audio)

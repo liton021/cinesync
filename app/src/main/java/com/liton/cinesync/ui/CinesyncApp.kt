@@ -158,11 +158,12 @@ fun CinesyncApp() {
         screen = Screen.ROOM
     }
 
-    BackHandler(enabled = screen != Screen.HOME) {
+    // RoomScreen owns Back so a room can only be left after its confirmation.
+    BackHandler(enabled = screen == Screen.BROWSER || screen == Screen.SETTINGS) {
         when (screen) {
             Screen.BROWSER -> returnToRoomFromBrowser()
             Screen.SETTINGS -> screen = Screen.HOME
-            Screen.ROOM -> leaveRoom()
+            Screen.ROOM -> Unit
             Screen.HOME -> Unit
         }
     }

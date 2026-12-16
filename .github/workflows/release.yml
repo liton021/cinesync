@@ -131,11 +131,11 @@ jobs:
           name: CineSync ${{ env.RELEASE_TAG }}
           body: |
             ## What's new
-            - Fixed a room-opening failure in v0.5.0 that could display "Check your connection" even while the phone was online. Firebase connection status and server time now use SDK listeners.
-            - Old chat migration no longer needs an extra database index to open rooms.
-            - Room failures now distinguish access denied, missing/full rooms and service timeouts.
-            - A third phone is told the room is full before it tries to join.
-            - Includes persistent video links and playback positions, chat delivery receipts and public update checks without a GitHub token.
+            - More room for chat: the room header and playback controls now sit over the 16:9 video, leaving the rest of the portrait screen for messages.
+            - Controls fade after three seconds of inactivity. Tap the picture to show them; holding a control or dragging the timeline keeps them visible.
+            - Drag the portrait timeline to preview a position, then release to seek once for both phones.
+            - Android Back asks before leaving a room. Stay keeps your conversation and draft; fullscreen Back still closes chat or returns to portrait first.
+            - Keeps saved room videos and positions, reliable chat delivery receipts, and separate landscape chat with uninterrupted playback.
 
             ### Download
             - **Most Android phones** — `cinesync-arm64-v8a.apk`

@@ -59,6 +59,12 @@ class PhoneLayoutTest {
         bitmap.recycle()
     }
 
+    private fun showPlaybackControls() {
+        if (compose.onAllNodesWithContentDescription("Open browser").fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithContentDescription("Video surface").performClick()
+        }
+    }
+
     @Test fun nameEntry() {
         var saved = ""
         compose.setContent { CinesyncTheme { NameSetupScreen { saved = it } } }
@@ -127,9 +133,110 @@ class PhoneLayoutTest {
         capture("player")
         compose.onNode(hasSetTextAction()).performClick().performTextInput("Ready!")
         capture("typing")
-        compose.onNodeWithText("VX9ZNT").assertIsDisplayed()
         compose.onNodeWithContentDescription("Send").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("Ready!", sent) }
+    }
+
+    @Test fun portraitControlsStayInsideThePictureAndHideAfterThreeIdleSeconds() {
+        var position by mutableLongStateOf(821_000L)
+        var toggles = 0
+        val seeks = mutableListOf<Long>()
+        compose.setContent {
+            val context = LocalContext.current
+            val player = remember { PlayerWebView(context) }
+            DisposableEffect(player) { onDispose { player.destroy() } }
+            CinesyncTheme {
+                RoomScreen(
+                    roomCode = "VX9ZNT", webView = player, hasContent = true,
+                    playerState = PlayerState(positionMs = position, durationMs = 6_085_000, paused = true, hooked = true),
+                    statusMessage = null, chatMessages = emptyList(),
+                    partnerPresent = true, partnerName = "Sam", relayReady = true,
+                    orientationLock = null, onOrientationLockChange = {}, onBack = {}, onOpenBrowser = {},
+                    onTogglePlay = { toggles++ }, onSeekBy = { position += it },
+                    onSeekTo = { seeks += it; position = it },
+                    chatDraft = "", onChatDraftChange = {}, onSendChat = {},
+                )
+            }
+        }
+        val video = compose.onNodeWithTag("room-video").getUnclippedBoundsInRoot()
+        check(kotlin.math.abs(video.width.value / video.height.value - 16f / 9f) < .02f)
+        check(video.top.value < 1f) { "A toolbar is taking space above the video: $video" }
+        for (label in listOf("Play", "Video position", "Open browser", "Share room code", "Watch in landscape")) {
+            val bounds = compose.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
+            check(bounds.top >= video.top && bounds.bottom <= video.bottom) { "$label is outside the video: $bounds" }
+        }
+        val chatTop = compose.onNodeWithText("Room chat").getUnclippedBoundsInRoot().top.value
+        check(chatTop - video.bottom.value < 32f) { "Controls are taking space above chat" }
+        compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+
+        // A paused video should also leave the picture unobstructed after idle.
+        compose.mainClock.advanceTimeBy(3_300)
+        compose.onNodeWithContentDescription("Play").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Open browser").assertDoesNotExist()
+        compose.onNodeWithText("Room chat").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Video surface").performClick()
+        compose.onNodeWithContentDescription("Play").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithContentDescription("Forward 10 seconds").performClick()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithContentDescription("Play").assertIsDisplayed()
+
+        // Holding the timeline longer than the timeout must not dismiss it or
+        // seek until the finger lifts. Touching the picture never toggles play.
+        compose.onNodeWithContentDescription("Video position").performTouchInput {
+            down(center)
+            moveTo(centerRight)
+        }
+        compose.mainClock.advanceTimeBy(3_500)
+        compose.onNodeWithContentDescription("Play").assertIsDisplayed()
+        compose.runOnIdle { check(seeks.isEmpty() && toggles == 0) }
+        compose.onNodeWithContentDescription("Video position").performTouchInput { up() }
+        compose.runOnIdle { check(seeks.size == 1 && toggles == 0) }
+        compose.mainClock.advanceTimeBy(3_300)
+        compose.onNodeWithContentDescription("Play").assertDoesNotExist()
+    }
+
+    @Test fun systemBackRequiresConfirmationAndStayKeepsTheRoomAndDraft() {
+        var leaves = 0
+        compose.setContent {
+            val context = LocalContext.current
+            val player = remember { PlayerWebView(context) }
+            DisposableEffect(player) { onDispose { player.destroy() } }
+            CinesyncTheme {
+                RoomScreen(
+                    roomCode = "VX9ZNT", webView = player, hasContent = false,
+                    playerState = PlayerState(), statusMessage = null,
+                    chatMessages = listOf(ChatMessage("a:1", "Keep this conversation", false, "Sam")),
+                    partnerPresent = true, partnerName = "Sam", relayReady = true,
+                    orientationLock = null, onOrientationLockChange = {}, onBack = { leaves++ },
+                    onOpenBrowser = {}, onTogglePlay = {}, onSeekBy = {}, onSeekTo = {},
+                    chatDraft = "Unsent message", onChatDraftChange = {}, onSendChat = {},
+                )
+            }
+        }
+        fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        back()
+        compose.onNodeWithText("Leave this room?").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, leaves) }
+        capture("leave-room")
+        compose.onNodeWithText("Stay").performClick()
+        compose.onNodeWithText("Leave this room?").assertDoesNotExist()
+        compose.onNodeWithText("Keep this conversation").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).assertTextContains("Unsent message")
+        back()
+        // Back while the dialog is showing cancels, just like Stay.
+        compose.onNodeWithText("Leave this room?").assertIsDisplayed()
+        InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(
+            android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
+        )
+        compose.waitUntil(3_000) {
+            compose.onAllNodesWithText("Leave this room?").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("Leave this room?").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, leaves) }
+        back()
+        compose.onNodeWithText("Leave room").performClick()
+        compose.runOnIdle { assertEquals(1, leaves) }
     }
 
     @Test fun fullscreenControlsSurviveRotationAndChat() {
@@ -211,6 +318,7 @@ class PhoneLayoutTest {
         compose.onNodeWithText("Room chat").assertDoesNotExist()
         control("Leave landscape").performClick()
         compose.waitUntil(10_000) { config.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
+        showPlaybackControls()
         control("Watch in landscape").assertIsDisplayed()
         compose.runOnIdle { check(!leftRoom && paused && position == seeks.single()) }
     }
@@ -344,7 +452,10 @@ class PhoneLayoutTest {
         }
         fun position() = js("v.currentTime").toDoubleOrNull() ?: 0.0
         fun rotate(enter: Boolean) {
-            if (enter) compose.onNodeWithContentDescription("Watch in landscape").performClick()
+            if (enter) {
+                showPlaybackControls()
+                compose.onNodeWithContentDescription("Watch in landscape").performClick()
+            }
             else compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
             val target = if (enter) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
             compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == target }
@@ -368,12 +479,14 @@ class PhoneLayoutTest {
             check(hostRelay.heartbeats >= 2)
             check(guestCommands.none { it is PlayerCommand.PauseAt || it is PlayerCommand.SeekTo && !it.resumePlaying })
         }
+        showPlaybackControls()
         compose.onNodeWithContentDescription("Pause").performClick()
         compose.waitUntil(5_000) { js("v.paused") == "true" }
         rotate(true)
         rotate(false)
         assertEquals("true", js("v.paused"))
         js("interruptions = 2")
+        showPlaybackControls()
         compose.onNodeWithContentDescription("Play").performClick()
         assertAdvancing(3.0)
         assertEquals("0", js("interruptions"))

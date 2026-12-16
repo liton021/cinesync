@@ -23,16 +23,20 @@ right opens Settings.
 
 ## Room
 
-The header shows the room code and presence. Tap the code to copy it. The
-share icon opens the Android share sheet. The globe opens the video browser.
-In portrait the back arrow and Android Back leave the room and release the
-orientation lock. The screen stays awake while the room is open.
+The header sits over the video and shows the room code and presence. Tap the
+code to copy it. The share icon opens the Android share sheet. The globe opens
+the video browser. There is no in-app back arrow in the room. Android Back
+asks **Leave this room?** with **Stay** and **Leave room**. Only confirming
+leaves the room and releases the orientation lock. Stay, Back or tapping
+outside the dialog keeps the conversation and draft. The screen stays awake
+while the room is open.
 
 ### Video and controls
 
 Before a page is selected, **Choose a video** opens the browser. The portrait
-player uses a 16∶9 viewport. While a page is playing, room taps stay out of
-the site’s controls. The player reports elapsed time and duration when
+player uses a 16∶9 viewport at the top of the screen. The header, playback
+buttons and timeline are overlays inside the picture, leaving the rest of
+the screen for chat. Room taps stay out of the site’s controls. The player reports elapsed time and duration when
 available. The center button toggles playback, the adjacent buttons move
 ten seconds, and the expand icon switches to landscape. A skip while paused
 keeps playback paused. The orientation choice survives browser navigation.
@@ -40,13 +44,17 @@ Rotating, expanding the picture, opening chat or returning to portrait scales
 the picture on this phone. The web page keeps a stable playback area.
 These layout changes never send a play, pause or seek to the room.
 
-Fullscreen opens with chat closed. Play, pause and both skip controls sit
-over the center of the picture. Drag the timeline to preview a position and
-release to seek once for the room. Controls fade out after three seconds of
-playback and a tap brings them back. The system bars hide and can be revealed
+In both layouts, play, pause and both skip controls sit over the center of
+the picture. Drag the timeline to preview a position and release to seek once
+for the room. Controls fade out after three seconds of inactivity, including
+while paused. A tap brings them back without changing playback. Holding a
+control or scrubbing suspends auto-hide until release. Before a video is
+selected, the room header and **Choose a video** remain available.
+
+Fullscreen opens with chat closed. The system bars hide and can be revealed
 by swiping. Chat opens on the left, over the picture in narrow windows.
-Back closes chat, then exits fullscreen. The arrow and collapse icon return
-to portrait. A site’s native fullscreen view has its own controls and Android
+Back closes chat, then exits fullscreen. The collapse icon returns to
+portrait. A site’s native fullscreen view has its own controls and Android
 Back closes it first.
 
 ### Chat
@@ -57,14 +65,15 @@ chat or returning to portrait clears it. Your own messages and the initial
 history do not count. New replies recovered on reconnect count once.
 
 Messages from this installation appear on the right. Incoming messages
-appear on the left with the sender’s name when available. Up to 50 messages
+appear on the left with the sender’s name when available. Up to 200 messages
 return on rejoin. Messages sent before v0.4.3 may appear on the left because
 older clients did not persist a sender ID.
 
 The draft stays in the room when switching to the browser or closing the
 landscape chat rail. The field accepts up to 500 characters. Send with the
-arrow or the keyboard’s Send action. The portrait player shrinks when the
-keyboard leaves little vertical space.
+arrow or the keyboard’s Send action. The portrait player shrinks while keeping
+its 16∶9 ratio when the keyboard leaves little vertical space. Very short
+viewports use a compact playback row inside the video.
 
 ## Browser
 

@@ -24,19 +24,24 @@ Built for exactly two people at a distance — not a social platform.
 **Room**
 - Tap the code to copy it, or use **Share** to send an invitation.
 - **Choose a video** opens the browser. The globe lets you change pages later.
-- A **16∶9 video area** below the bar. The video surface deliberately ignores
-  touch, so a stray tap never disturbs playback.
-- A **controller** under the video: back 10s, play/pause, forward 10s, and a
-  zoom toggle that forces landscape.
+- A **16∶9 video area** at the top, with room information and playback controls
+  over the picture. Tap the picture to show or hide controls; a tap never
+  changes playback on its own.
+- Controls fade after **three seconds** of inactivity. Back 10s, play/pause,
+  forward 10s, a draggable timeline and the landscape toggle all stay inside
+  the picture. Holding a control or scrubbing keeps them visible.
+- Android **Back** asks before leaving the room. Choose **Stay** to keep
+  watching, or **Leave room** to return home. There is no room back arrow.
 - **Room chat** keeps your messages on the right and shows sender names on
-  incoming messages from updated clients. Rejoining restores up to 50 messages.
+  incoming messages from updated clients. Chat fills the space below the video;
+  rejoining restores up to 200 messages.
 
 Turn the phone sideways and the room rearranges itself instead of squeezing the
 portrait layout into a short window:
 
 - The system bars get out of the way and the video takes the full height.
 - The playback buttons sit in the middle. Drag the timeline along the bottom
-  to seek. Controls fade after three seconds of playback. Tap to show them.
+  to seek. Controls fade after three idle seconds. Tap to show them.
 - Chat starts closed and opens on the left. New replies turn the chat icon
   green and show a count even after playback controls fade. Back closes chat,
   then returns to portrait. A half-written message survives the toggle.
@@ -110,6 +115,8 @@ If that file is absent the app still builds and runs, but cross-device rooms are
 
 ## Current status
 
+`v0.5.5` moves room actions and playback controls over the video to give chat
+more space, adds portrait scrubbing and asks before leaving a room.
 `v0.5.1` fixes room creation and joining after the Firebase SDK migration, and
 distinguishes service access errors from connection problems. `v0.5.0` restores
 each room's saved video and paused position and adds acknowledged, retryable

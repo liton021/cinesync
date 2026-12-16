@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Language
@@ -29,6 +28,7 @@ import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,8 +43,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -63,8 +65,7 @@ import com.liton.cinesync.sync.ChatMessage
 import com.liton.cinesync.sync.PlayerState
 import com.liton.cinesync.ui.ScreenShape
 import com.liton.cinesync.ui.components.ChatPanel
-import com.liton.cinesync.ui.components.FullscreenTimeline
-import com.liton.cinesync.ui.components.PlaybackController
+import com.liton.cinesync.ui.components.PlaybackTimeline
 import com.liton.cinesync.ui.components.TransportButtons
 import com.liton.cinesync.ui.theme.*
 import com.liton.cinesync.web.PlayerWebView
@@ -73,13 +74,13 @@ import kotlinx.coroutines.delay
 /**
  * The room, in two shapes.
  *
- * **Single pane** (taller than wide) — the portrait layout: a thin top bar,
- * the 16:9 video, the controller strip, then the chat panel.
+ * **Single pane** (taller than wide) — a 16:9 video with room actions and
+ * playback controls over the picture. Chat fills all the remaining space.
  *
  * **Two pane** (wider than tall, i.e. landscape or a wide window) — system bars
  * are hidden, the video fills the window, the controller floats over the
- * picture, and the chat becomes a side rail. While a video is playing the
- * overlay controls fade out after a moment and a deliberate tap on the picture
+ * picture, and the chat becomes a side rail. The overlay controls fade out
+ * after three idle seconds and a tap on the picture
  * brings them back. Nothing is cropped or stretched: the page keeps its own
  * aspect ratio inside the pane.
  *
@@ -119,6 +120,7 @@ fun RoomScreen(
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var copied by remember { mutableStateOf(false) }
+    var confirmLeave by rememberSaveable(roomCode) { mutableStateOf(false) }
 
     val configuration = LocalConfiguration.current
     // Hysteresis: the wide layout hides the system bars, which makes the window
@@ -187,12 +189,16 @@ fun RoomScreen(
         )
     }
 
-    // Leave the innermost layer first. An expanded movie never ends the room.
-    BackHandler(enabled = siteFullscreen || fullscreen) {
+    // Leave the innermost layer first, and confirm before ending the room.
+    BackHandler {
         when {
             siteFullscreen -> webView.exitSiteFullscreen()
-            chatOpen -> chatOpen = false
-            else -> toggleOrientation()
+            fullscreen && chatOpen -> chatOpen = false
+            fullscreen -> toggleOrientation()
+            else -> {
+                focus.clearFocus()
+                confirmLeave = true
+            }
         }
     }
 
@@ -236,8 +242,7 @@ fun RoomScreen(
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val portrait = !fullscreen && !siteFullscreen
-            val short = maxHeight < 500.dp
-            val videoHeight = minOf(maxWidth * (9f / 16f), maxHeight * if (short) .33f else .43f)
+            val videoHeight = minOf(maxWidth * (9f / 16f), maxHeight * .45f)
             val width = maxWidth.value.toInt()
             val railWidth = minOf(maxWidth, ScreenShape.chatRailWidthDp(width).dp)
             val railOpen = fullscreen && chatVisible
@@ -250,19 +255,10 @@ fun RoomScreen(
                 else -> Modifier.fillMaxSize()
             }
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (portrait) {
-                    RoomTopBar(
-                        roomCode = roomCode, copied = copied, compact = false, chatOpen = chatOpen,
-                        partnerPresent = partnerPresent, relayReady = relayReady, partnerName = partnerName,
-                        onBack = onBack,
-                        onCopy = copyCode,
-                        onShare = shareCode, onOpenBrowser = onOpenBrowser,
-                    )
-                }
                 // This AndroidView must stay at one composition site. Moving even
                 // the same WebView between parents can hide the document and
                 // pause its media. Only the bounds and the overlays change.
-                Box(videoSize.background(Color.Black)) {
+                Box(videoSize.background(Color.Black).testTag("room-video")) {
                     AndroidView(
                         factory = { webView }, modifier = Modifier.fillMaxSize(), onReset = null,
                         // The app reuses this view on returning from the browser.
@@ -270,38 +266,29 @@ fun RoomScreen(
                     )
                     if (!siteFullscreen) {
                         if (!hasContent) ChooseVideo(fullscreen, onOpenBrowser, ::toggleOrientation)
-                        if (fullscreen) {
-                            FullscreenControls(
-                                player = playerState, hasContent = hasContent, statusMessage = statusMessage,
-                                onExit = ::toggleOrientation, onTogglePlay = onTogglePlay,
-                                onSeekBy = onSeekBy, onSeekTo = onSeekTo,
-                                unreadChatCount = if (chatOpen) 0 else unreadChatCount,
-                                onShowChat = { chatOpen = true },
-                            ) { keepVisible ->
-                                RoomTopBar(
-                                    roomCode = roomCode, copied = copied, compact = true, chatOpen = chatOpen,
-                                    partnerPresent = partnerPresent, relayReady = relayReady, partnerName = partnerName,
-                                    onShare = shareCode, onBack = ::toggleOrientation,
-                                    onCopy = { keepVisible(); copyCode() }, onOpenBrowser = onOpenBrowser,
-                                    unreadChatCount = unreadChatCount,
-                                    onToggleChat = { keepVisible(); chatOpen = !chatOpen },
-                                )
-                            }
-                        } else if (hasContent) TouchBlocker()
+                        PlayerControls(
+                            player = playerState, hasContent = hasContent, fullscreen = fullscreen,
+                            statusMessage = statusMessage,
+                            onToggleFullscreen = ::toggleOrientation, onTogglePlay = onTogglePlay,
+                            onSeekBy = onSeekBy, onSeekTo = onSeekTo,
+                            onOpenBrowser = onOpenBrowser,
+                            unreadChatCount = if (fullscreen && !chatOpen) unreadChatCount else 0,
+                            onShowChat = { chatOpen = true },
+                        ) { keepVisible ->
+                            RoomHeader(
+                                roomCode = roomCode, copied = copied, fullscreen = fullscreen, chatOpen = chatOpen,
+                                partnerPresent = partnerPresent, relayReady = relayReady, partnerName = partnerName,
+                                statusMessage = statusMessage,
+                                onShare = { keepVisible(); shareCode() },
+                                onCopy = { keepVisible(); copyCode() },
+                                onOpenBrowser = { keepVisible(); onOpenBrowser() },
+                                unreadChatCount = unreadChatCount,
+                                onToggleChat = { keepVisible(); chatOpen = !chatOpen },
+                            )
+                        }
                     }
                 }
                 if (portrait) {
-                    if (hasContent && !short) {
-                        PlaybackController(
-                            playing = !playerState.paused, positionMs = playerState.positionMs,
-                            durationMs = playerState.durationMs,
-                            onSeekBy = onSeekBy, onTogglePlay = onTogglePlay, onToggleLandscape = ::toggleOrientation,
-                        )
-                        statusMessage?.let { message ->
-                            StatusBanner(message, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                        }
-                    } else Spacer(Modifier.height(12.dp))
-
                     ChatPanel(
                         messages = chatMessages, draft = chatDraft,
                         onDraftChange = onChatDraftChange, onSend = onSendChat,
@@ -322,18 +309,32 @@ fun RoomScreen(
             }
         }
     }
+
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("Leave this room?") },
+            text = { Text("You can return using the same room code.") },
+            confirmButton = {
+                TextButton(onClick = { confirmLeave = false; onBack() }) { Text("Leave room") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLeave = false }) { Text("Stay") }
+            },
+        )
+    }
 }
 
 @Composable
-private fun RoomTopBar(
+private fun RoomHeader(
     roomCode: String,
     copied: Boolean,
-    compact: Boolean,
+    fullscreen: Boolean,
     chatOpen: Boolean,
     partnerPresent: Boolean,
     relayReady: Boolean,
     partnerName: String?,
-    onBack: () -> Unit,
+    statusMessage: String?,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onOpenBrowser: () -> Unit,
@@ -343,19 +344,10 @@ private fun RoomTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (compact) Color.Transparent else Ink)
-            .heightIn(min = if (compact) 48.dp else 68.dp)
+            .heightIn(min = 48.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = if (compact) "Exit fullscreen" else "Back",
-                tint = TextPrimary,
-            )
-        }
-
         Column(
             modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                 .clickable(role = Role.Button, onClickLabel = "Copy room code", onClick = onCopy)
@@ -363,7 +355,7 @@ private fun RoomTopBar(
             verticalArrangement = Arrangement.Center,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (compact) PresenceDot(partnerPresent)
+                PresenceDot(partnerPresent)
                 Text(
                     roomCode, style = CineType.Code, color = TextPrimary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
@@ -372,29 +364,32 @@ private fun RoomTopBar(
                 Icon(
                     if (copied) Icons.Rounded.Check else Icons.Default.ContentCopy,
                     if (copied) "Code copied" else "Copy room code", Modifier.size(16.dp),
-                    tint = if (copied) Mint else Violet,
+                    tint = if (copied) Mint else TextPrimary,
                 )
             }
-            if (!compact) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PresenceDot(partnerPresent)
-                    Text(
-                        when {
-                            copied -> "Room code copied"
-                            !relayReady -> "On this phone only"
-                            partnerPresent -> "${partnerName ?: "Partner"} is here"
-                            else -> "Waiting for friends"
-                        },
-                        style = CineType.Caption, color = if (partnerPresent || copied) Mint else TextSecondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            Text(
+                when {
+                    copied -> "Room code copied"
+                    statusMessage != null -> statusMessage
+                    !relayReady -> "On this phone only"
+                    partnerPresent -> "${partnerName ?: "Partner"} is here"
+                    else -> "Waiting for partner"
+                },
+                style = CineType.Caption,
+                color = when {
+                    copied -> Mint
+                    statusMessage != null -> Amber
+                    partnerPresent -> Mint
+                    else -> TextPrimary
+                },
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
 
-        if (compact) {
+        if (fullscreen) {
             ChatButton(chatOpen, if (chatOpen) 0 else unreadChatCount, onToggleChat)
-        } else if (relayReady) {
+        }
+        if (relayReady) {
             IconButton(onClick = onShare) { Icon(Icons.Rounded.Share, "Share room code", tint = TextPrimary) }
         }
 
@@ -437,38 +432,25 @@ private fun PresenceDot(connected: Boolean) {
 }
 
 @Composable
-private fun StatusBanner(message: String, modifier: Modifier = Modifier) {
-    Surface(
-        color = Amber.copy(alpha = 0.12f),
-        shape = RoundedCornerShape(10.dp),
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = message,
-            style = CineType.Caption,
-            color = Amber,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-        )
-    }
-}
-
-@Composable
-private fun FullscreenControls(
+private fun PlayerControls(
     player: PlayerState,
     hasContent: Boolean,
+    fullscreen: Boolean,
     statusMessage: String?,
-    onExit: () -> Unit,
+    onToggleFullscreen: () -> Unit,
     onTogglePlay: () -> Unit,
     onSeekBy: (Long) -> Unit,
     onSeekTo: (Long) -> Unit,
+    onOpenBrowser: () -> Unit,
     unreadChatCount: Int,
     onShowChat: () -> Unit,
     header: @Composable (keepVisible: () -> Unit) -> Unit,
 ) {
     val playing = hasContent && !player.paused
-    var visible by remember(playing) { mutableStateOf(true) }
+    var visible by remember(hasContent) { mutableStateOf(true) }
     var interaction by remember { mutableIntStateOf(0) }
     var scrubbing by remember(player.durationMs) { mutableStateOf(false) }
+    var touching by remember { mutableStateOf(false) }
     fun keepVisible() {
         visible = true
         interaction++
@@ -476,14 +458,27 @@ private fun FullscreenControls(
     LaunchedEffect(statusMessage) {
         if (statusMessage != null) keepVisible()
     }
-    LaunchedEffect(playing, visible, scrubbing, interaction) {
-        if (playing && visible && !scrubbing) {
+    LaunchedEffect(hasContent, visible, scrubbing, touching, interaction) {
+        if (hasContent && visible && !scrubbing && !touching) {
             delay(3_000)
             visible = false
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().then(if (hasContent) Modifier.pointerInput(Unit) {
+        // Observe without consuming: every control keeps its own touch handling.
+        // A held press must not disappear before its release reaches the button.
+        try {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    touching = event.changes.any { it.pressed }
+                }
+            }
+        } finally {
+            touching = false
+        }
+    } else Modifier)) {
         if (hasContent) TouchBlocker { if (!scrubbing) visible = !visible }
         AnimatedVisibility(
             visible = visible, enter = fadeIn(tween(150)), exit = fadeOut(tween(220)),
@@ -494,42 +489,44 @@ private fun FullscreenControls(
                 Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.78f), .35f to Color.Black.copy(.12f),
                     .65f to Color.Black.copy(.12f), 1f to Color.Black.copy(.86f),
-                )).displayCutoutPadding().navigationBarsPadding().padding(horizontal = 8.dp),
+                )).then(if (fullscreen) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
+                    .padding(horizontal = 8.dp),
             ) {
                 // When a landscape keyboard is open the remaining video can be
                 // shorter than the controls. Keep playback reachable in one row.
                 // Capture the size first: ColumnScope hides outer layout scopes.
                 val available = maxHeight
-                val short = available < 188.dp
-                if (!short || !hasContent) {
+                val short = available < 172.dp
+                if (!short) {
                     Column(Modifier.align(Alignment.TopCenter).padding(top = 4.dp)) {
                         header(::keepVisible)
-                        if (statusMessage != null && available >= 295.dp) {
-                            Text(
-                                statusMessage, Modifier.padding(horizontal = 16.dp).background(Ink.copy(.8f), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                                style = CineType.Caption, color = Amber, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
                 }
                 if (hasContent) {
                     TransportButtons(
-                        playing = playing, fullscreen = true,
+                        playing = playing, fullscreen = fullscreen,
+                        overlay = true,
                         onSeekBy = { delta -> keepVisible(); onSeekBy(delta) },
                         onTogglePlay = { keepVisible(); onTogglePlay() },
                         modifier = Modifier.align(Alignment.Center).padding(horizontal = if (short) 48.dp else 12.dp),
                     )
                     if (short) {
-                        IconButton(onClick = onExit, modifier = Modifier.align(Alignment.CenterEnd)) {
-                            Icon(Icons.Rounded.FullscreenExit, "Leave landscape", tint = TextPrimary)
+                        IconButton(onClick = { keepVisible(); onOpenBrowser() }, modifier = Modifier.align(Alignment.CenterStart)) {
+                            Icon(Icons.Default.Language, "Open browser", tint = TextPrimary)
+                        }
+                        IconButton(onClick = { keepVisible(); onToggleFullscreen() }, modifier = Modifier.align(Alignment.CenterEnd)) {
+                            Icon(
+                                if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                if (fullscreen) "Leave landscape" else "Watch in landscape", tint = TextPrimary,
+                            )
                         }
                     } else {
-                        FullscreenTimeline(
+                        PlaybackTimeline(
                             positionMs = player.positionMs, durationMs = player.durationMs,
-                            onSeekTo = onSeekTo, onExit = onExit,
+                            onSeekTo = onSeekTo, fullscreen = fullscreen,
+                            onToggleFullscreen = { keepVisible(); onToggleFullscreen() },
                             onScrubbing = { active -> scrubbing = active; keepVisible() },
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (fullscreen) 8.dp else 2.dp),
                         )
                     }
                 }
@@ -583,6 +580,7 @@ private fun TouchBlocker(onTap: (() -> Unit)? = null) {
         modifier = Modifier
             .fillMaxSize()
             .semantics {
+                contentDescription = "Video surface"
                 if (onTap != null) onClick(label = "Toggle playback controls") { onTap(); true }
             }
             .pointerInput(Unit) {
