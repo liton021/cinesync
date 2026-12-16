@@ -64,7 +64,7 @@ fun CinesyncApp() {
 
     val engine = remember(profile, relayConfigured) {
         val transport: RoomTransport = if (relayConfigured) {
-            FirebaseRoomTransport(appContext, profile.participantId) { displayName }
+            FirebaseRoomTransport(appContext, profile.participantId, { displayName })
         } else {
             LocalRoomTransport()
         }
