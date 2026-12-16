@@ -26,6 +26,11 @@
   var cinemaAvailable = false;
   var cinemaWatchdog = null;
   var cinemaStyleId = 'cinesync-video-focus-style-v1';
+  var cinemaFocusTarget = null;
+  var cinemaFocusKind = '';
+  var childPlayerFrame = null;
+  var lastParentNotice = null;
+  var FRAME_LINK = '__cinesync_frame_link_v1__';
   var playbackGuard = null;
   var qualityHold = null;
   var qualityGraceUntil = 0;
@@ -125,6 +130,32 @@
   ['visibilitychange', 'pointerdown', 'keydown'].forEach(function (event) {
     document.addEventListener(event, cancelRecovery, true);
   });
+
+  // Frames containing the room's video tell their ancestors which child
+  // iframe holds it, so wrapper pages can collapse their own UI around it.
+  window.addEventListener('message', function (event) {
+    try {
+      var data = event && event.data;
+      if (!data || data.cinesyncFrameLink !== FRAME_LINK) return;
+      var frame = null;
+      var frames = document.querySelectorAll('iframe,frame');
+      for (var i = 0; i < frames.length; i++) {
+        try {
+          if (frames[i].contentWindow === event.source) { frame = frames[i]; break; }
+        } catch (e) {}
+      }
+      if (!frame) return;
+      if (data.active) {
+        if (childPlayerFrame !== frame) {
+          childPlayerFrame = frame;
+          applyCinemaMode();
+        }
+      } else if (childPlayerFrame === frame) {
+        childPlayerFrame = null;
+        applyCinemaMode();
+      }
+    } catch (e) {}
+  }, false);
 
   // Use only the current buffered range. Bytes after a seek gap cannot help
   // play through the next few seconds.
@@ -270,16 +301,37 @@
     post('hook', { hooks: hooked.length });
   }
 
+  function restoreFocusMarks() {
+    var marked = document.querySelectorAll(
+      '[data-cinesync-active="true"], [data-cinesync-active-frame="true"], [data-cinesync-keep="true"]'
+    );
+    for (var i = 0; i < marked.length; i++) {
+      marked[i].removeAttribute('data-cinesync-active');
+      marked[i].removeAttribute('data-cinesync-active-frame');
+      marked[i].removeAttribute('data-cinesync-keep');
+    }
+    cinemaFocusTarget = null;
+    cinemaFocusKind = '';
+  }
+
   function clearCinemaModeStyle() {
     try {
       var style = document.getElementById(cinemaStyleId);
       if (style && style.parentNode) style.parentNode.removeChild(style);
-      var marked = document.querySelectorAll('[data-cinesync-active="true"], [data-cinesync-keep="true"]');
-      for (var i = 0; i < marked.length; i++) {
-        marked[i].removeAttribute('data-cinesync-active');
-        marked[i].removeAttribute('data-cinesync-keep');
-      }
+      restoreFocusMarks();
     } catch (e) { log('cinema restore failed: ' + e); }
+  }
+
+  function notifyParent(active) {
+    if (isMainFrame) return;
+    active = !!active;
+    if (lastParentNotice === active) return;
+    lastParentNotice = active;
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ cinesyncFrameLink: FRAME_LINK, active: active }, '*');
+      }
+    } catch (e) { lastParentNotice = null; }
   }
 
   function applyCinemaMode() {
@@ -287,51 +339,75 @@
       if (!cinemaModeEnabled) {
         clearCinemaModeStyle();
         reportCinemaAvailability(false);
+        notifyParent(false);
         return false;
       }
 
       var el = primary && primary.isConnected ? primary : pickPrimary();
-      if (!el || el.tagName !== 'VIDEO') {
+      if (el && el.tagName !== 'VIDEO') el = null;
+      var frame = childPlayerFrame;
+      if (frame && (!frame.isConnected || !frame.contentWindow)) {
+        childPlayerFrame = null;
+        frame = null;
+      }
+      var kind = el ? 'video' : (frame ? 'frame' : '');
+      var focus = el || frame;
+      if (!focus) {
         clearCinemaModeStyle();
         reportCinemaAvailability(false);
+        notifyParent(false);
         return false;
       }
 
-      var marked = document.querySelectorAll('video[data-cinesync-active="true"]');
-      for (var i = 0; i < marked.length; i++) {
-        if (marked[i] !== el) marked[i].removeAttribute('data-cinesync-active');
-      }
-      el.setAttribute('data-cinesync-active', 'true');
-      // Keep the active video and its ancestor chain rendered; suppress unrelated
-      // page branches without marking the document itself as backgrounded.
-      var ancestor = el;
-      while (ancestor && ancestor !== document.documentElement) {
-        ancestor.setAttribute('data-cinesync-keep', 'true');
-        ancestor = ancestor.parentElement;
+      if (cinemaFocusKind !== kind || cinemaFocusTarget !== focus) {
+        restoreFocusMarks();
+        if (kind === 'video') {
+          el.setAttribute('data-cinesync-active', 'true');
+        } else {
+          frame.setAttribute('data-cinesync-active-frame', 'true');
+        }
+        // Keep the active video or player iframe and its ancestor chain rendered;
+        // suppress unrelated page branches without marking the document itself
+        // as backgrounded.
+        var ancestor = focus;
+        while (ancestor && ancestor !== document.documentElement) {
+          ancestor.setAttribute('data-cinesync-keep', 'true');
+          ancestor = ancestor.parentElement;
+        }
+        cinemaFocusKind = kind;
+        cinemaFocusTarget = focus;
       }
 
       if (!document.getElementById(cinemaStyleId)) {
         var style = document.createElement('style');
         style.id = cinemaStyleId;
-        // Hide page branches outside the active video ancestor chain. Avoid
-        // visibility:hidden/opacity on the page or video ancestors: video sites
-        // use visibility/intersection checks and can pause when hidden/obscured.
+        // Avoid visibility:hidden/opacity on the page or video ancestors:
+        // video sites use visibility/intersection checks and can pause when
+        // hidden/obscured. Fixed positioning makes the player cover the
+        // wrapper page even when it lives in a nested iframe.
         style.textContent =
           'html,body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}' +
-          '[data-cinesync-keep="true"]:not(video){visibility:visible!important;transform:none!important;contain:none!important;clip-path:none!important;}' +
+          '[data-cinesync-keep="true"]:not(video):not(iframe){visibility:visible!important;transform:none!important;contain:none!important;clip-path:none!important;filter:none!important;perspective:none!important;}' +
           '[data-cinesync-keep="true"] > :not([data-cinesync-keep="true"]){opacity:0!important;pointer-events:none!important;}' +
           'video[data-cinesync-active="true"]{' +
             'display:block!important;visibility:visible!important;position:fixed!important;inset:0!important;' +
             'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;' +
             'margin:0!important;object-fit:contain!important;object-position:center!important;background:#000!important;z-index:2147483647!important;' +
+          '}' +
+          'iframe[data-cinesync-active-frame="true"]{' +
+            'display:block!important;visibility:visible!important;position:fixed!important;inset:0!important;' +
+            'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;' +
+            'margin:0!important;border:0!important;opacity:1!important;background:#000!important;z-index:2147483646!important;' +
           '}';
         (document.head || document.documentElement).appendChild(style);
       }
       reportCinemaAvailability(true);
+      notifyParent(true);
       return true;
     } catch (e) {
       log('cinema mode failed: ' + e);
       reportCinemaAvailability(false);
+      notifyParent(false);
       return false;
     }
   }

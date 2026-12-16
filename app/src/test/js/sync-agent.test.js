@@ -186,7 +186,7 @@ test('Video.js keeps lower renditions available, releases on exit and respects s
   window.dispatchEvent(new Event('resize'));
   sample(0.5);
   assert.deepEqual(enabled(), [true, true, true]);
-  sample(0.5, 3000);
+  sample(0.3, 3000);
   assert.deepEqual(enabled(), [false, true, false]);
   api.setCinemaMode(false);
   assert.deepEqual(enabled(), [true, true, true]);
@@ -194,4 +194,110 @@ test('Video.js keeps lower renditions available, releases on exit and respects s
   api.setCinemaMode(true);
   sample(0.5, 5000);
   assert.deepEqual(enabled(), [true, false, true]);
+});
+
+test('nested player frames collapse wrapper pages around the video and restore them', () => {
+  function element(tag, parent = null) {
+    const attrs = {};
+    return {
+      tagName: tag.toUpperCase(), parentElement: parent, isConnected: true, contentWindow: null,
+      setAttribute(name, value) { attrs[name] = String(value); },
+      removeAttribute(name) { delete attrs[name]; },
+      getAttribute(name) { return attrs[name] ?? null; },
+      attrs,
+    };
+  }
+  function frameDocument(video, children, focusables) {
+    const styles = [];
+    const document = Object.assign(new EventTarget(), {
+      documentElement: focusables[0],
+      head: {
+        appendChild(style) { style.parentNode = document.head; styles.push(style); },
+        removeChild(style) { const index = styles.indexOf(style); if (index >= 0) styles.splice(index, 1); },
+      },
+      createElement(tag) {
+        return tag === 'style' ? { tagName: 'STYLE', id: '', textContent: '', parentNode: null } : {};
+      },
+      getElementById(id) { return styles.find(style => style.id === id) || null; },
+      querySelectorAll(selector) {
+        if (selector === 'video,audio') return video ? [video] : [];
+        if (selector === 'iframe,frame') return children;
+        if (selector.includes('data-cinesync')) {
+          return focusables.filter(el => ['data-cinesync-active', 'data-cinesync-active-frame', 'data-cinesync-keep']
+            .some(name => el.attrs[name] === 'true'));
+        }
+        return [];
+      },
+    });
+    return document;
+  }
+  function frameWindow(topWindow) {
+    const listeners = {};
+    const window = {
+      addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+      receive(data, source) { (listeners.message || []).forEach(fn => fn({ data, source })); },
+      postMessage() {},
+    };
+    window.top = topWindow || window;
+    window.parent = window;
+    return window;
+  }
+  function mount(window, document) {
+    let scan;
+    const timers = new Map();
+    let now = 0;
+    vm.runInNewContext(agent, {
+      window, document, Date: { now: () => now },
+      setTimeout(fn, delay) { timers.set(fn, now + delay); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+      setInterval(fn) { scan = fn; return 1; }, clearInterval() {},
+    });
+    return { api: window.__cinesync, scan: () => scan && scan() };
+  }
+
+  const topWindow = frameWindow();
+  const midWindow = frameWindow(topWindow);
+  const childWindow = frameWindow(topWindow);
+  midWindow.parent = { postMessage(data) { topWindow.receive(data, midWindow); } };
+  childWindow.parent = { postMessage(data) { midWindow.receive(data, childWindow); } };
+
+  const topHtml = element('html');
+  const topBody = element('body', topHtml);
+  const topWrap = element('div', topBody);
+  const topFrame = element('iframe', topWrap);
+  const midHtml = element('html');
+  const midBody = element('body', midHtml);
+  const midWrap = element('div', midBody);
+  const midFrame = element('iframe', midWrap);
+  const childHtml = element('html');
+  const childBody = element('body', childHtml);
+  const childVideo = Object.assign(makeVideo(), {
+    attrs: {},
+    setAttribute(name, value) { this.attrs[name] = String(value); },
+    removeAttribute(name) { delete this.attrs[name]; },
+    getAttribute(name) { return this.attrs[name] ?? null; },
+  });
+  topFrame.contentWindow = midWindow;
+  midFrame.contentWindow = childWindow;
+
+  const top = mount(topWindow, frameDocument(null, [topFrame], [topHtml, topBody, topWrap, topFrame]));
+  const mid = mount(midWindow, frameDocument(null, [midFrame], [midHtml, midBody, midWrap, midFrame]));
+  const child = mount(childWindow, frameDocument(childVideo, [], [childHtml, childBody, childVideo]));
+
+  top.api.setCinemaMode(true);
+  mid.api.setCinemaMode(true);
+  child.api.setCinemaMode(true);
+
+  assert.equal(childVideo.getAttribute('data-cinesync-active'), 'true');
+  assert.equal(midFrame.getAttribute('data-cinesync-active-frame'), 'true');
+  assert.equal(topFrame.getAttribute('data-cinesync-active-frame'), 'true');
+  assert.equal(midWrap.getAttribute('data-cinesync-keep'), 'true');
+  assert.equal(topBody.getAttribute('data-cinesync-keep'), 'true');
+  assert.equal(topWindow.__cinesync.getState(), '{}');
+
+  child.api.setCinemaMode(false);
+  assert.equal(childVideo.getAttribute('data-cinesync-active'), null);
+  assert.equal(midFrame.getAttribute('data-cinesync-active-frame'), null);
+  assert.equal(topFrame.getAttribute('data-cinesync-active-frame'), null);
+  assert.equal(topWrap.getAttribute('data-cinesync-keep'), null);
 });

@@ -115,6 +115,12 @@ room reads and writes for testing only.
 - [x] Aggregate cinema availability across frames so a wrapper frame cannot report the player missing.
 - [x] Clear the waiting or unsupported notice once any frame hooks the room's video.
 
+## v0.4.7 — Nested iframe players
+
+- [x] Forward the active player frame upward so wrapper pages collapse around a nested video.
+- [x] Fill the room video area with the player iframe instead of showing site headers and episode sidebars.
+- [x] Send cinema and site-volume commands to every frame, not only the selected video.
+
 ## v0.5.0 — Comfortable
 
 - [ ] Voice chat (WebRTC audio)

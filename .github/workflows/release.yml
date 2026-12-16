@@ -131,6 +131,7 @@ jobs:
           name: CineSync ${{ env.RELEASE_TAG }}
           body: |
             ## What's new
+            - Nested iframe players now fill the whole room video area; wrapper site headers, episode lists and server buttons stay out of the way.
             - Bilibili-style pages that try to open an app keep their video connected, so play, pause, seek and sync keep working.
             - Video sites that reject Android WebView's legacy browser identity now load their normal mobile player.
             - Pages built from several frames no longer show a false "no video player" warning when another frame holds the video.

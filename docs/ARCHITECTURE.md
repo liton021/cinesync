@@ -203,6 +203,13 @@ the context. Cinema availability and the missing-player warning are combined
 across frames so an empty wrapper frame cannot report the video missing while
 the player frame is already hooked.
 
+When the video lives in a nested iframe, the player frame posts its active
+state to its parent. Each wrapper matches the message source to its own iframe
+element, fixes that iframe over the viewport and propagates the active state
+upward, hiding wrapper headers, sidebars and server pickers. Turning cinema
+mode off or losing the child frame restores the wrapper page. Room-wide
+cinema and audible settings are broadcast to every frame.
+
 If the page interrupts a recent Play or rotation, the agent can retry playback
 on the same media element up to three times within 3.5 seconds. A pause
 command, page interaction, visibility change or change of source cancels

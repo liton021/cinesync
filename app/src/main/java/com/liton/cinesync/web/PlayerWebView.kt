@@ -284,7 +284,7 @@ class PlayerWebView @JvmOverloads constructor(
 
     fun setCinemaMode(enabled: Boolean) {
         setCinemaViewport(enabled)
-        dispatchCommand("""{"command":"setCinemaMode","enabled":$enabled}""", fallback =
+        broadcastCommand("""{"command":"setCinemaMode","enabled":$enabled}""", fallback =
             "window.__cinesync&&window.__cinesync.setCinemaMode($enabled);")
     }
 
@@ -345,7 +345,7 @@ class PlayerWebView @JvmOverloads constructor(
     /** Sets HTML media volume/mute state, without changing Android system volume. */
     fun setSiteVolumeMax(enabled: Boolean) {
         forceSiteVolume = enabled
-        dispatchCommand("""{"command":"setForceAudible","enabled":$enabled}""", fallback =
+        broadcastCommand("""{"command":"setForceAudible","enabled":$enabled}""", fallback =
             "window.__cinesync&&window.__cinesync.setForceAudible($enabled);")
     }
 
@@ -425,6 +425,22 @@ class PlayerWebView @JvmOverloads constructor(
                         proxy.postMessage(payload)
                         return@post
                     } catch (_: Exception) { }
+                }
+            }
+            webView.evaluateJavascript(fallback, null)
+        }
+    }
+
+    /** Sends room-wide page settings to every frame, not only the selected video. */
+    private fun broadcastCommand(payload: String, fallback: String) {
+        post {
+            if (frameMessagingEnabled) {
+                val targets = frameReplies.values.distinct()
+                if (targets.isNotEmpty()) {
+                    targets.forEach { proxy ->
+                        try { proxy.postMessage(payload) } catch (_: Exception) { }
+                    }
+                    return@post
                 }
             }
             webView.evaluateJavascript(fallback, null)
