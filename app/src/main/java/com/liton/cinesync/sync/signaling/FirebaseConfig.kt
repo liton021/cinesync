@@ -34,7 +34,6 @@ internal object FirebaseConfig {
         val projectId: String?,
         val databaseUrl: String?,
         val apiKey: String?,
-        val githubToken: String?,
         val applicationId: String? = null,
         val anonymousAuth: Boolean = false,
     )
@@ -59,7 +58,6 @@ internal object FirebaseConfig {
                             projectId = projectId,
                             databaseUrl = databaseUrl,
                             apiKey = apiKey,
-                            githubToken = root["githubToken"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() },
                             applicationId = root["applicationId"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() },
                             anonymousAuth = root["anonymousAuth"]?.jsonPrimitive?.content == "true",
                         )

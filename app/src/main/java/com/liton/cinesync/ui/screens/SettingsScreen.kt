@@ -174,7 +174,7 @@ private fun Updates() {
                 onClick = {
                     updateState = UpdateUi.Checking
                     scope.launch {
-                        updateState = UpdateChecker.check(context).fold(
+                        updateState = UpdateChecker.check().fold(
                             onSuccess = { update -> if (update == null) UpdateUi.UpToDate else UpdateUi.Available(update) },
                             onFailure = { error -> UpdateUi.Failed(error.message ?: "Update check failed") },
                         )

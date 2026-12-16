@@ -2,32 +2,29 @@ package com.liton.cinesync.update
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.liton.cinesync.BuildConfig
-import com.liton.cinesync.sync.signaling.FirebaseConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * In-app updates from the project's GitHub releases. Public repositories need
- * no token; an optional fine-grained token is used only while the repository is
- * private.
+ * In-app updates from the project's public GitHub releases. The release page
+ * redirect is used instead of the GitHub API, so checking for updates is not
+ * subject to the unauthenticated API rate limit and never asks for a token.
  */
 object UpdateChecker {
 
     private const val TAG = "CineSyncUpdate"
     private const val REPO = "liton021/cinesync"
-    private const val API = "https://api.github.com/repos/$REPO/releases/latest"
+    private const val RELEASES = "https://github.com/$REPO/releases"
+    private const val LATEST = "$RELEASES/latest"
     private const val USER_AGENT = "CineSync-Android"
-
-    private val json = Json { ignoreUnknownKeys = true }
+    private val SUPPORTED_ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
     data class Update(
         val version: String,
@@ -37,59 +34,25 @@ object UpdateChecker {
         val assetSize: Long,
     )
 
-    @Serializable
-    private data class ReleaseDto(
-        @SerialName("tag_name") val tagName: String = "",
-        @SerialName("body") val body: String? = null,
-        @SerialName("assets") val assets: List<AssetDto> = emptyList(),
-    )
-
-    @Serializable
-    private data class AssetDto(
-        @SerialName("name") val name: String = "",
-        @SerialName("size") val size: Long = 0,
-        @SerialName("browser_download_url") val browserUrl: String = "",
-    )
-
     /** Null result means "already up to date". */
-    suspend fun check(context: Context): Result<Update?> = withContext(Dispatchers.IO) {
-        val token = FirebaseConfig.load(context)?.githubToken
-        val response = try {
-            request(API, token)
+    suspend fun check(): Result<Update?> = withContext(Dispatchers.IO) {
+        val version = try {
+            latestVersion()
         } catch (e: Exception) {
             return@withContext Result.failure(IllegalStateException("Could not reach GitHub: ${e.message}"))
-        }
-        if (response.code != 200) {
-            val detail = if (token.isNullOrBlank() && response.code in setOf(401, 404)) {
-                "The repository must be public, or a read-only token must be configured."
-            } else {
-                "Check that the token can read the repository."
-            }
-            return@withContext Result.failure(
-                IllegalStateException("GitHub answered ${response.code}. $detail")
-            )
-        }
-        val release = try {
-            json.decodeFromString(ReleaseDto.serializer(), response.body)
-        } catch (e: Exception) {
-            return@withContext Result.failure(IllegalStateException("Unreadable release data"))
-        }
-        val version = release.tagName.removePrefix("v").trim()
-        if (version.isEmpty()) {
-            return@withContext Result.failure(IllegalStateException("Release has no version tag"))
-        }
-        if (!isNewer(version, BuildConfig.VERSION_NAME)) {
-            return@withContext Result.success(null)
-        }
-        val asset = pickAsset(release.assets)
-            ?: return@withContext Result.failure(IllegalStateException("Release has no APK for this phone"))
+        } ?: return@withContext Result.failure(
+            IllegalStateException("Could not find the latest public GitHub release")
+        )
+        if (!isNewer(version, BuildConfig.VERSION_NAME)) return@withContext Result.success(null)
+        val asset = pickAsset()
+            ?: return@withContext Result.failure(IllegalStateException("This release has no APK for this phone"))
         Result.success(
             Update(
                 version = version,
-                notes = release.body.orEmpty().take(1_500),
-                assetName = asset.name,
-                assetUrl = asset.browserUrl,
-                assetSize = asset.size,
+                notes = "",
+                assetName = asset,
+                assetUrl = "$RELEASES/download/v$version/$asset",
+                assetSize = 0L,
             )
         )
     }
@@ -100,13 +63,12 @@ object UpdateChecker {
         update: Update,
         onProgress: (Float) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
-        val token = FirebaseConfig.load(context)?.githubToken
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val target = File(dir, "cinesync-${update.version}.apk")
 
         try {
-            val location = redirectTarget(update.assetUrl, token)
+            val location = redirectTarget(update.assetUrl)
                 ?: return@withContext Result.failure(IllegalStateException("Download link was refused"))
             val connection = (URL(location).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -156,11 +118,11 @@ object UpdateChecker {
         context.startActivity(intent)
     }
 
-    private fun pickAsset(assets: List<AssetDto>): AssetDto? {
-        for (abi in android.os.Build.SUPPORTED_ABIS) {
-            assets.firstOrNull { it.name == "cinesync-$abi.apk" }?.let { return it }
+    private fun pickAsset(): String? {
+        for (abi in Build.SUPPORTED_ABIS) {
+            if (abi in SUPPORTED_ABIS) return "cinesync-$abi.apk"
         }
-        return assets.firstOrNull { it.name == "cinesync-universal.apk" }
+        return null
     }
 
     private fun isNewer(candidate: String, current: String): Boolean {
@@ -174,21 +136,28 @@ object UpdateChecker {
         return false
     }
 
-    private data class Response(val code: Int, val body: String)
-
-    private fun request(url: String, token: String?): Response {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+    private fun latestVersion(): String? {
+        val connection = (URL(LATEST).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            setRequestProperty("accept", "application/vnd.github+json")
-            if (!token.isNullOrBlank()) setRequestProperty("authorization", "Bearer $token")
+            setRequestProperty("accept", "text/html")
             setRequestProperty("user-agent", USER_AGENT)
+            instanceFollowRedirects = false
             connectTimeout = 10_000
             readTimeout = 15_000
         }
         return try {
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            Response(code, stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+            when (val code = connection.responseCode) {
+                in 300..399 -> {
+                    val location = connection.getHeaderField("location").orEmpty()
+                    val tag = location.substringAfterLast("/releases/tag/", "")
+                        .substringBefore('?').substringBefore('#').trim()
+                    tag.removePrefix("v").takeIf { Regex("[0-9]+(\\.[0-9]+)*").matches(it) }
+                }
+                else -> {
+                    Log.w(TAG, "latest release page answered $code")
+                    null
+                }
+            }
         } finally {
             connection.disconnect()
         }
@@ -196,13 +165,12 @@ object UpdateChecker {
 
     /**
      * GitHub answers an asset request with a redirect to a short-lived signed
-     * URL; that URL must be fetched without the Authorization header.
+     * URL; that URL is fetched without extra headers.
      */
-    private fun redirectTarget(url: String, token: String?): String? {
+    private fun redirectTarget(url: String): String? {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             setRequestProperty("accept", "application/octet-stream")
-            if (!token.isNullOrBlank()) setRequestProperty("authorization", "Bearer $token")
             setRequestProperty("user-agent", USER_AGENT)
             instanceFollowRedirects = false
             connectTimeout = 15_000
