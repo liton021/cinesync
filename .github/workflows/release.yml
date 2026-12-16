@@ -132,6 +132,7 @@ jobs:
           body: |
             ## What's new
             - Fixed a room-opening failure in v0.5.0 that could display "Check your connection" even while the phone was online. Firebase connection status and server time now use SDK listeners.
+            - Old chat migration no longer needs an extra database index to open rooms.
             - Room failures now distinguish access denied, missing/full rooms and service timeouts.
             - Includes persistent video links and playback positions, chat delivery receipts and public update checks without a GitHub token.
 

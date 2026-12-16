@@ -403,11 +403,18 @@ internal class FirebaseRoomTransport(
 
     private suspend fun migrateLegacyChat(room: DatabaseReference, meta: DataSnapshot) {
         if (meta.child("chatMigrated").value == true) return
-        val legacy = room.child("messages").orderByChild("type").equalTo("CHAT").limitToLast(50).get().awaitResult()
+        // Key ordering is built in. Filtering by type on the server makes get()
+        // fail without a custom index, including in a brand-new empty room.
+        val legacy = room.child("messages").orderByKey().limitToLast(CHAT_HISTORY_LIMIT).get().awaitResult()
         val updates = mutableMapOf<String, Any?>()
-        for (child in legacy.children) {
-            val message = decodeMessage(child.value) ?: continue
-            updates["chat/${child.key}"] = message.toMap()
+        val chats = legacy.children.mapNotNull { child ->
+            val message = decodeMessage(child.value)?.takeIf {
+                it.type == MessageType.CHAT && !it.payload.text.isNullOrBlank()
+            } ?: return@mapNotNull null
+            child.key to message
+        }.takeLast(50)
+        for ((key, message) in chats) {
+            updates["chat/$key"] = message.toMap()
         }
         updates["meta/chatMigrated"] = true
         room.updateChildren(updates).awaitResult()

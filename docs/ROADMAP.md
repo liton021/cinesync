@@ -133,6 +133,7 @@ room reads and writes for testing only.
 ## v0.5.1 — Room connection recovery
 
 - [x] Read Firebase connection status and server clock through SDK listeners when opening rooms.
+- [x] Migrate legacy chats without requiring a custom Firebase database index.
 - [x] Explain access errors, missing/full rooms and timeouts without blaming every failure on internet connectivity.
 - [x] Add an opt-in Android SDK test for live room creation, reopening and chat delivery.
 
