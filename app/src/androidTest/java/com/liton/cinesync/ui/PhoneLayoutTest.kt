@@ -56,7 +56,12 @@ class PhoneLayoutTest {
         val folder = instrumentation.targetContext.getExternalFilesDir("screenshots")
         val bitmap = instrumentation.uiAutomation.takeScreenshot()
         File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val colors = mutableSetOf<Int>()
+        for (y in 80 until bitmap.height - 80 step 24) {
+            for (x in 24 until bitmap.width - 24 step 24) colors += bitmap.getPixel(x, y)
+        }
         bitmap.recycle()
+        check(colors.size > 8) { "Screenshot $name is blank; the emulator must support rendering" }
     }
 
     private fun showPlaybackControls() {
@@ -143,13 +148,27 @@ class PhoneLayoutTest {
         val seeks = mutableListOf<Long>()
         compose.setContent {
             val context = LocalContext.current
-            val player = remember { PlayerWebView(context) }
+            val player = remember {
+                val bytes = context.resources.openRawResource(R.drawable.movie_night).use { it.readBytes() }
+                val poster = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                PlayerWebView(context).apply {
+                    webView().loadDataWithBaseURL(null,
+                        "<body style='margin:0;background:black'><video style='width:100%;height:100%;object-fit:cover' poster='data:image/webp;base64,$poster'></video>",
+                        "text/html", "UTF-8", null)
+                }
+            }
             DisposableEffect(player) { onDispose { player.destroy() } }
             CinesyncTheme {
                 RoomScreen(
                     roomCode = "VX9ZNT", webView = player, hasContent = true,
                     playerState = PlayerState(positionMs = position, durationMs = 6_085_000, paused = true, hooked = true),
-                    statusMessage = null, chatMessages = emptyList(),
+                    statusMessage = null, chatMessages = listOf(
+                        ChatMessage("sam:1", "Ready for movie night?", false, "Sam"),
+                        ChatMessage("me:1", "Got the popcorn 🍿", true, "Nadia", ChatDelivery.DELIVERED),
+                        ChatMessage("sam:2", "I love the music in this scene", false, "Sam"),
+                        ChatMessage("me:2", "Me too!", true, "Nadia", ChatDelivery.DELIVERED),
+                        ChatMessage("sam:3", "Shall we start?", false, "Sam"),
+                    ),
                     partnerPresent = true, partnerName = "Sam", relayReady = true,
                     orientationLock = null, onOrientationLockChange = {}, onBack = {}, onOpenBrowser = {},
                     onTogglePlay = { toggles++ }, onSeekBy = { position += it },
@@ -169,12 +188,14 @@ class PhoneLayoutTest {
         val chatTop = compose.onNodeWithText("Room chat").getUnclippedBoundsInRoot().top.value
         check(chatTop - video.bottom.value < 32f) { "Controls are taking space above chat" }
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+        capture("portrait-controls")
 
         // A paused video should also leave the picture unobstructed after idle.
         compose.mainClock.advanceTimeBy(3_300)
         compose.onNodeWithContentDescription("Play").assertDoesNotExist()
         compose.onNodeWithContentDescription("Open browser").assertDoesNotExist()
         compose.onNodeWithText("Room chat").assertIsDisplayed()
+        capture("portrait-chat")
         compose.onNodeWithContentDescription("Video surface").performClick()
         compose.onNodeWithContentDescription("Play").assertIsDisplayed()
         compose.mainClock.advanceTimeBy(2_000)

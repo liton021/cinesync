@@ -125,9 +125,9 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 34
-          # ATD images strip the apps and services a UI test never touches,
-          # which keeps the emulator responsive on a shared CI runner.
-          target: google_atd
+          # ATD disables hardware rendering and produces black screenshots.
+          # Use a rendered image to review the real Compose/WebView layout.
+          target: google_apis
           arch: x86_64
           profile: pixel_4
           ram-size: 4096M
