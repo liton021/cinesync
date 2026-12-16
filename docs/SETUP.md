@@ -84,19 +84,21 @@ stores pending chats before trying the network.
    `firebase-config.example.json` as a template. `applicationId` is the Firebase
    app ID from Project settings, and `apiKey` is the public client API key. Keep
    the anonymous authentication setting enabled for the mobile build.
-5. Replace the database rules with membership checks before using rooms:
+5. Replace the database rules with the contents of
+   [`database.rules.json`](../database.rules.json) before using rooms:
 
    ```json
    {
      "rules": {
        "rooms": {
-          "$code": {
-            ".read": "auth != null && data.child('meta/authMembers').child(auth.uid).exists()",
-            ".write": "auth != null && (data.child('meta/authMembers').child(auth.uid).exists() || (!data.exists() && newData.child('meta/authMembers').child(auth.uid).exists()) || (!data.child('meta/authMembers').child(auth.uid).exists() && newData.child('meta/authMembers').child(auth.uid).exists() && data.child('meta/members').numChildren() < 2))",
-            ".validate": "!newData.exists() || (newData.child('meta/members').numChildren() <= 2 && newData.child('meta/authMembers').numChildren() <= 2)",
-            "meta": {
-              ".read": "auth != null"
-            }
+         "$code": {
+           ".read": "auth != null && data.child('meta/authMembers').child(auth.uid).exists()",
+           ".write": "auth != null && data.child('meta/authMembers').child(auth.uid).exists()",
+           "meta": {
+             ".read": "auth != null",
+             ".write": "auth != null && newData.child('authMembers').child(auth.uid).isString() && newData.child('members').child(newData.child('authMembers').child(auth.uid).val()).val() == true",
+             ".validate": "newData.hasChildren(['hostId', 'members', 'authMembers']) && newData.child('hostId').isString() && newData.child('members').child(newData.child('hostId').val()).val() == true"
+           }
          }
        }
      }
@@ -105,8 +107,18 @@ stores pending chats before trying the network.
 
    A room code acts as its invite. The first authenticated phone creates the
    room; the second authenticated phone can join it. The database transaction
-   caps membership at two phones. Do not use the former test rules with public
-   rooms: they allowed unauthenticated reads and writes.
+   caps membership at two phones in CineSync v0.5.1. Realtime Database Rules
+   have no `numChildren()` method; the earlier rules example could not compile.
+   These rules protect room content with authentication and membership checks
+   and permit registering membership through `meta`. The two phone cap is
+   enforced by the app transaction, not by these database rules: a custom client
+   with a room code could bypass it. A server-enforced cap requires a schema
+   with two fixed membership slots and a matching app update.
+
+   Do not use the former test rules with public rooms: they allowed
+   unauthenticated reads and writes. The Build workflow compiles this rules file
+   in the Firebase database emulator and tests room creation, joining and content
+   access without contacting the production project.
 
    **Upgrading existing rooms:** rooms created before v0.5.0 only have
    `meta/members`, not the anonymous `meta/authMembers` entries these rules

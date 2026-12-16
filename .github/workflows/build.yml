@@ -37,6 +37,9 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Validate Firebase database rules and room access
+        run: python3 .github/scripts/database-rules-test.py
+
       # The ubuntu-latest image ships the Android SDK. Do not use
       # android-actions/setup-android: its "tools" package no longer exists and
       # the action fails before the build ever starts.

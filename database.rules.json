@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "rooms": {
+      "$code": {
+        ".read": "auth != null && data.child('meta/authMembers').child(auth.uid).exists()",
+        ".write": "auth != null && data.child('meta/authMembers').child(auth.uid).exists()",
+        "meta": {
+          ".read": "auth != null",
+          ".write": "auth != null && newData.child('authMembers').child(auth.uid).isString() && newData.child('members').child(newData.child('authMembers').child(auth.uid).val()).val() == true",
+          ".validate": "newData.hasChildren(['hostId', 'members', 'authMembers']) && newData.child('hostId').isString() && newData.child('members').child(newData.child('hostId').val()).val() == true"
+        }
+      }
+    }
+  }
+}
