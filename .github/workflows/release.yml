@@ -142,6 +142,12 @@ jobs:
             - Landscape chat opens on the left. New replies turn the chat icon green and show a count even while playback controls are hidden.
             - Brief buffering stays local. If a longer interruption makes the other player wait, it resumes when the stream recovers.
             - Compatible HLS.js and Video.js players can reduce bitrate when the local buffer runs low and return to full automatic quality after recovery.
+            - Rooms remember their last video and timestamp. Reopen an empty room paused where you left off; an active partner's live position takes priority.
+            - Chat now saves pending messages locally, retries failures, and shows when Firebase accepted a message and when the other phone received it.
+            - Realtime sync uses the Firebase Android SDK, separates chat from live playback traffic, limits chat history and cleans up disconnected presence.
+            - Room creation and joining enforce a two phone membership limit.
+
+            Before installing, the Firebase project must have Anonymous Authentication enabled and the membership rules from `docs/SETUP.md` applied.
 
             ### Download
             - **Most Android phones** — `cinesync-arm64-v8a.apk`

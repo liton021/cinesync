@@ -245,6 +245,7 @@ internal class FirebaseRoomTransport(
         val snapshots = Channel<DataSnapshot>(Channel.UNLIMITED)
         var presenceSnapshot: DataSnapshot? = null
         active.emit = { trySend(it) }
+        trySend(RoomEvent.PartnerPresence(_partner.value != null))
         fun listen(query: Query, block: (DataSnapshot) -> Unit) {
             val listener = object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) = block(snapshot)
@@ -370,7 +371,10 @@ internal class FirebaseRoomTransport(
 
     private fun refreshPartner(active: Session, snapshot: DataSnapshot) {
         val peer = snapshot.children.asSequence().filter { it.key != clientId }.mapNotNull { device ->
-            val connections = if (device.hasChild("ts")) listOf(device) else device.children.toList()
+            // v0.4.7 wrote one flat record at /presence/<clientId>. Keep reading
+            // it during upgrade while also checking the SDK's per-connection nodes.
+            val connections = (if (device.hasChild("ts")) sequenceOf(device) else emptySequence()) +
+                device.children.asSequence()
             connections.firstOrNull {
                 val at = (it.child("ts").value as? Number)?.toLong() ?: 0L
                 active.serverNow() - at in -1000L..15_000L
@@ -381,7 +385,7 @@ internal class FirebaseRoomTransport(
         }.firstOrNull()
         val changed = _partner.value != peer
         _partner.value = peer
-        active.emit?.invoke(RoomEvent.PartnerPresence(peer != null))
+        if (changed) active.emit?.invoke(RoomEvent.PartnerPresence(peer != null))
     }
 
     private suspend fun migrateLegacyChat(room: DatabaseReference, meta: DataSnapshot) {

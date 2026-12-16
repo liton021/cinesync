@@ -98,18 +98,22 @@ Honest limits:
 
 ## Relay (cross-device play)
 
-Two phones exchange sync messages through a Firebase Realtime Database (REST +
-event stream, no SDK). The connection details live in
+Two phones exchange playback and chat through the Firebase Realtime Database
+Android SDK. Playback controls use short-lived signals; room links and playback
+positions persist; chat has a local outbox and sent/delivered acknowledgements.
+The connection details live in
 `app/src/main/assets/firebase-config.json`; a template is committed as
 `firebase-config.example.json` and the full setup is in
 [docs/SETUP.md](docs/SETUP.md#relay-firebase-realtime-database).
 
-If that file is absent the app still builds and runs, but cross-device rooms are unavailable. The configured RTDB currently permits unauthenticated room reads and writes for testing; do not use this backend as a public service until authentication and restrictive rules are enabled.
+If that file is absent the app still builds and runs, but cross-device rooms are unavailable. The Firebase project must have Anonymous Authentication enabled and use the membership rules in [docs/SETUP.md](docs/SETUP.md#relay-firebase-realtime-database); the client build is configured to require it.
 
 ## Current status
 
-`v0.4.7` makes video players inside nested iframes fill the room video area and
-hide the wrapper site's headers and sidebars. `v0.4.6` fixed player detection
+The next feature release, `v0.5.0`, restores each room's saved video and paused
+position and adds acknowledged, retryable chat. `v0.4.7` makes video players
+inside nested iframes fill the room video area and hide the wrapper site's
+headers and sidebars. `v0.4.6` fixed player detection
 on pages that attempt an app-link redirect and lets sites that reject WebView's
 legacy browser identity load their mobile player. Messages sent before `v0.4.3`
 may still appear on the left.

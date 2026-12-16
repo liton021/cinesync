@@ -121,12 +121,21 @@ room reads and writes for testing only.
 - [x] Fill the room video area with the player iframe instead of showing site headers and episode sidebars.
 - [x] Send cinema and site-volume commands to every frame, not only the selected video.
 
-## v0.5.0 — Comfortable
+## v0.5.0 — Persistent rooms and reliable chat
+
+- [x] Save the room URL and playback state in Firebase, and restore empty rooms paused at the saved position.
+- [x] Keep the two person room limit when a room is reopened or joined again.
+- [x] Replace the REST/event-stream relay with the Firebase Android SDK and short-lived playback signals.
+- [x] Add a local chat outbox with sending, sent, delivered and retry states.
+- [x] Retain bounded chat history, migrate existing room messages, and track partner presence with disconnect cleanup.
+- [x] Require Firebase Anonymous Authentication and document membership rules for public builds.
+
+## Future
 
 - [ ] Voice chat (WebRTC audio)
 - [ ] Manual countdown-sync UI for sites that block injection
 - [ ] Playback rate control
-- [ ] Presence timeout on the relay (presence nodes are written but never expired)
+- [ ] Automated room retention after long inactivity
 
 ## v1.0.0 — Couple-ready
 
