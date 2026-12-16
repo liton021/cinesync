@@ -27,6 +27,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class Screen { HOME, SETTINGS, ROOM, BROWSER }
+private const val WAITING_FOR_PLAYER = "Waiting for a video player on this page…"
+private const val PLAYER_NOT_EXPOSED =
+    "This page does not expose a video player to Cinesync. Use the site's own fullscreen button."
 
 @Composable
 fun CinesyncApp() {
@@ -161,13 +164,15 @@ fun CinesyncApp() {
                 "This site's player blocked playback. Tap the player's play button once, then use Cinesync controls."
             )
             override fun onCinemaStatus(enabled: Boolean, available: Boolean) {
-                if (enabled && !available) {
-                    engine.showMessage("Waiting for a video player on this page…")
+                if (!enabled) return
+                if (available) {
+                    engine.clearMessage(WAITING_FOR_PLAYER)
+                    engine.clearMessage(PLAYER_NOT_EXPOSED)
+                } else {
+                    engine.showMessage(WAITING_FOR_PLAYER)
                 }
             }
-            override fun onCinemaUnavailable(reason: String) = engine.showMessage(
-                "This page does not expose a video player to Cinesync. Use the site's own fullscreen button."
-            )
+            override fun onCinemaUnavailable(reason: String) = engine.showMessage(PLAYER_NOT_EXPOSED)
             override fun onAgentLog(level: String, message: String) = Unit
         })
         onDispose { playerWebView.setAgentListener(null) }

@@ -131,6 +131,9 @@ jobs:
           name: CineSync ${{ env.RELEASE_TAG }}
           body: |
             ## What's new
+            - Bilibili-style pages that try to open an app keep their video connected, so play, pause, seek and sync keep working.
+            - Video sites that reject Android WebView's legacy browser identity now load their normal mobile player.
+            - Pages built from several frames no longer show a false "no video player" warning when another frame holds the video.
             - Playback keeps running when you return to portrait. The site's player keeps a stable playback area and only the on-screen picture is resized.
             - A delayed sync report can no longer undo Play on the other phone.
             - If a responsive site interrupts playback just after Play or rotation, the app retries locally up to three times at the same position. A deliberate Pause always wins.

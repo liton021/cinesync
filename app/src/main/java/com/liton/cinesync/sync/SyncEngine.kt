@@ -327,6 +327,15 @@ class SyncEngine(
         }
     }
 
+    /** Clears a toast only if it still matches the caller's message. */
+    fun clearMessage(message: String? = null) {
+        val current = _state.value.toast ?: return
+        if (message != null && current != message.take(240)) return
+        messageJob?.cancel()
+        messageJob = null
+        _state.value = _state.value.copy(toast = null)
+    }
+
     fun leave() {
         scope.launch { send(MessageType.BYE) }
         heartbeatJob?.cancel()

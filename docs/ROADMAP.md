@@ -108,6 +108,13 @@ room reads and writes for testing only.
 - [x] Prevent stale paused heartbeats from undoing Play.
 - [x] Recover locally from repeated interruptions immediately after Play.
 
+## v0.4.6 — Site compatibility
+
+- [x] Keep scanning for a late player after a blocked app-link navigation fires beforeunload.
+- [x] Present a standard Chrome mobile identity instead of WebView's legacy markers.
+- [x] Aggregate cinema availability across frames so a wrapper frame cannot report the player missing.
+- [x] Clear the waiting or unsupported notice once any frame hooks the room's video.
+
 ## v0.5.0 — Comfortable
 
 - [ ] Voice chat (WebRTC audio)

@@ -8,10 +8,21 @@ const agent = fs.readFileSync(path.join(__dirname, '../../main/assets/sync-agent
 
 // A deterministic page clock lets us exercise the agent across several
 // segments without depending on a public video service or network speed.
-function page() {
+function makeVideo() {
+  return Object.assign(new EventTarget(), {
+    tagName: 'VIDEO', currentTime: 32, duration: 180, isConnected: true, paused: false,
+    readyState: 4, currentSrc: 'blob:movie', buffered: { length: 1, start: () => 30, end: () => 48 },
+    setAttribute() {}, play() { this.paused = false; },
+    pause() { this.paused = true; this.dispatchEvent(new Event('pause')); },
+  });
+}
+
+function page(options = {}) {
   let now = 0;
   let scan;
+  let intervalId = 0;
   const timers = new Map();
+  const messages = [];
   function setTimeout(fn, delay) {
     timers.set(fn, now + delay);
     return fn;
@@ -24,20 +35,22 @@ function page() {
       fn();
     }
   }
-  const video = Object.assign(new EventTarget(), {
-    tagName: 'VIDEO', currentTime: 32, duration: 180, isConnected: true, paused: false,
-    readyState: 4, currentSrc: 'blob:movie', buffered: { length: 1, start: () => 30, end: () => 48 },
-    setAttribute() {}, play() { this.paused = false; },
-    pause() { this.paused = true; this.dispatchEvent(new Event('pause')); },
-  });
+  const videos = [];
+  const video = options.video === false ? null : makeVideo();
+  if (video) videos.push(video);
   const document = Object.assign(new EventTarget(), {
-    querySelectorAll: selector => selector === 'video,audio' ? [video] : [],
+    querySelectorAll: selector => selector === 'video,audio' ? videos : [],
     getElementById: () => null, createElement: () => ({}), head: { appendChild() {} },
   });
   const window = new EventTarget();
+  window.CinesyncFrameBridge = {
+    postMessage(raw) { messages.push(JSON.parse(raw)); },
+    addEventListener() {},
+  };
   vm.runInNewContext(agent, {
     window, document, Date: { now: () => now }, setTimeout, clearTimeout(fn) { timers.delete(fn); },
-    setInterval(fn) { scan = fn; }, clearInterval() {},
+    setInterval(fn) { scan = fn; return ++intervalId; },
+    clearInterval(id) { if (id === intervalId) scan = null; },
   });
   const api = window.__cinesync;
   api.setCinemaMode(true);
@@ -46,7 +59,16 @@ function page() {
     video.buffered.end = () => video.currentTime + ahead;
     scan();
   };
-  return { video, window, document, api, sample, advance };
+  const addVideo = () => {
+    const added = makeVideo();
+    videos.push(added);
+    return added;
+  };
+  return {
+    video, videos, addVideo, window, document, api, sample, advance, messages,
+    runScan: () => scan && scan(),
+    hasScanner: () => typeof scan === 'function',
+  };
 }
 
 test('a site resize pause is repaired locally, explicit controls and the end of the movie win', () => {
@@ -104,6 +126,20 @@ test('queued recovery respects pause, input, visibility, source and navigation c
     fixture.advance(1500);
     assert.equal(fixture.video.paused, true, cancel.toString());
   }
+});
+
+test('a canceled app-link beforeunload does not stop scanning for a late video', () => {
+  const { window, api, messages, addVideo, runScan, hasScanner, advance } = page({ video: false });
+  window.dispatchEvent(new Event('beforeunload'));
+  assert.equal(hasScanner(), true);
+  const video = addVideo();
+  runScan();
+  const state = JSON.parse(api.getState());
+  assert.equal(state.hooks, 1);
+  assert.equal(state.paused, false);
+  advance(8000);
+  assert.equal(messages.some(message => message.type === 'cinemaUnavailable'), false);
+  assert.equal(video.paused, false);
 });
 
 test('low decoder readiness while paused or seeking is not a room stall', () => {

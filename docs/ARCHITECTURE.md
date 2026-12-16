@@ -192,6 +192,17 @@ viewport for the movie. The surrounding Android view scales and centers the
 picture on rotation. This keeps responsive pages from collapsing the player
 as the room returns to portrait. The browser uses the actual window size.
 
+Android WebView's default User-Agent advertises `wv` and `Version/4.0`, which
+some mobile video sites reject. The WebView keeps the installed Chromium
+version and device details but presents the standard Chrome mobile identity.
+
+The page agent keeps scanning after `beforeunload`: a blocked app-scheme
+navigation can fire that event while the page stays loaded, with the actual
+`<video>` created afterwards. On real navigation the interval disappears with
+the context. Cinema availability and the missing-player warning are combined
+across frames so an empty wrapper frame cannot report the video missing while
+the player frame is already hooked.
+
 If the page interrupts a recent Play or rotation, the agent can retry playback
 on the same media element up to three times within 3.5 seconds. A pause
 command, page interaction, visibility change or change of source cancels

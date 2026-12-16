@@ -356,6 +356,63 @@ class PhoneLayoutTest {
         }
     }
 
+    @Test fun webViewUsesAChromeCompatibleBrowserIdentity() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        var userAgent = ""
+        instrumentation.runOnMainSync {
+            val view = PlayerWebView(instrumentation.targetContext)
+            userAgent = view.webView().settings.userAgentString
+            view.destroy()
+        }
+        check(userAgent.contains("Chrome/")) { "Missing Chrome engine in UA: $userAgent" }
+        check(!userAgent.contains("; wv")) { "WebView marker still present: $userAgent" }
+        check(!userAgent.contains("Version/4.0")) { "Legacy WebView marker still present: $userAgent" }
+    }
+
+    @Test fun roomKeepsScanningAfterABlockedAppLinkBeforeUnload() {
+        lateinit var player: PlayerWebView
+        compose.setContent {
+            val context = LocalContext.current
+            val view = remember { PlayerWebView(context).also { player = it } }
+            DisposableEffect(view) { onDispose { view.destroy() } }
+            LaunchedEffect(view) {
+                view.setCinemaMode(true)
+                view.webView().loadDataWithBaseURL(
+                    "https://fixture.test/",
+                    """
+                        <meta name="viewport" content="width=device-width,initial-scale=1">
+                        <script>
+                        setTimeout(() => {
+                          window.dispatchEvent(new Event('beforeunload'));
+                          setTimeout(() => {
+                            const canvas = document.createElement('canvas');
+                            const ctx = canvas.getContext('2d');
+                            setInterval(() => ctx.fillRect(0, 0, 100, 100), 100);
+                            const v = document.createElement('video');
+                            v.muted = true;
+                            v.playsInline = true;
+                            v.srcObject = canvas.captureStream(10);
+                            document.body.appendChild(v);
+                            v.play();
+                          }, 250);
+                        }, 250);
+                        </script>
+                    """.trimIndent(),
+                    "text/html", "UTF-8", null,
+                )
+            }
+        }
+        fun js(expression: String): String {
+            val result = CompletableFuture<String>()
+            compose.runOnUiThread { player.webView().evaluateJavascript(expression) { result.complete(it) } }
+            return result.get(3, TimeUnit.SECONDS)
+        }
+        compose.waitUntil(10_000) {
+            js("""document.querySelectorAll('video[data-cinesync-active="true"]').length""") == "1"
+        }
+        assertEquals("false", js("document.querySelector('video').paused"))
+    }
+
     @Test fun openPastedLinkInRoom() {
         var opened = ""
         compose.setContent {

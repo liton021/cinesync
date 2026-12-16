@@ -10,6 +10,7 @@ import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.view.Gravity
 import android.view.View
 import android.webkit.WebChromeClient.CustomViewCallback
@@ -67,6 +68,7 @@ class PlayerWebView @JvmOverloads constructor(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val frameReplies = LinkedHashMap<String, JavaScriptReplyProxy>()
     private val frameStates = LinkedHashMap<String, FrameState>()
+    private val frameCinemaAvailable = HashMap<String, Boolean>()
     private var selectedFrameId: String? = null
     private var frameMessagingEnabled = false
     private var documentStartScript: ScriptHandler? = null
@@ -96,7 +98,9 @@ class PlayerWebView @JvmOverloads constructor(
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private fun configure() {
+        val browserUserAgent = cleanWebUserAgent(WebSettings.getDefaultUserAgent(context))
         webView.settings.apply {
+            userAgentString = browserUserAgent
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
@@ -119,6 +123,7 @@ class PlayerWebView @JvmOverloads constructor(
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 updatePictureAspect(0f)
+                frameCinemaAvailable.clear()
                 if (url != null) lastKnownUrl = url
                 if (frameMessagingEnabled) {
                     frameReplies.clear()
@@ -472,6 +477,7 @@ class PlayerWebView @JvmOverloads constructor(
                 }
                 "missing" -> {
                     frameStates.remove(frameId)
+                    frameCinemaAvailable.remove(frameId)
                     if (selectedFrameId == frameId) selectBestFrame()
                     if (frameStates.isEmpty()) {
                         listener?.onAgentMissing(payload?.get("reason")?.jsonPrimitive?.content ?: "unknown")
@@ -481,13 +487,24 @@ class PlayerWebView @JvmOverloads constructor(
                 "blocked" -> listener?.onPlaybackBlocked(
                     payload?.get("reason")?.jsonPrimitive?.content ?: "Playback was blocked by the page"
                 )
-                "cinema" -> listener?.onCinemaStatus(
-                    payload?.get("enabled")?.jsonPrimitive?.content == "true",
-                    payload?.get("available")?.jsonPrimitive?.content == "true",
-                )
-                "cinemaUnavailable" -> listener?.onCinemaUnavailable(
-                    payload?.get("reason")?.jsonPrimitive?.content ?: "player_not_accessible"
-                )
+                "cinema" -> {
+                    val enabled = payload?.get("enabled")?.jsonPrimitive?.content == "true"
+                    val available = payload?.get("available")?.jsonPrimitive?.content == "true"
+                    frameCinemaAvailable[frameId] = available
+                    listener?.onCinemaStatus(
+                        enabled,
+                        frameCinemaAvailable.values.any { it } || frameStates.isNotEmpty(),
+                    )
+                }
+                "cinemaUnavailable" -> {
+                    // A main frame without a player must not warn while another
+                    // frame already has the room's video hooked.
+                    if (frameStates.isEmpty() && frameCinemaAvailable.values.none { it }) {
+                        listener?.onCinemaUnavailable(
+                            payload?.get("reason")?.jsonPrimitive?.content ?: "player_not_accessible"
+                        )
+                    }
+                }
                 "log" -> listener?.onAgentLog(
                     payload?.get("level")?.jsonPrimitive?.content ?: "debug",
                     payload?.get("message")?.jsonPrimitive?.content ?: "",
@@ -555,6 +572,7 @@ class PlayerWebView @JvmOverloads constructor(
         listener = null
         frameReplies.clear()
         frameStates.clear()
+        frameCinemaAvailable.clear()
         try { documentStartScript?.remove() } catch (_: Exception) { }
         documentStartScript = null
         removeView(webView)

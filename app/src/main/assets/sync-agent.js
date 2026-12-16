@@ -336,7 +336,13 @@
     }
   }
 
+  function clearCinemaWatchdog() {
+    if (cinemaWatchdog) clearTimeout(cinemaWatchdog);
+    cinemaWatchdog = null;
+  }
+
   function reportCinemaAvailability(available) {
+    if (available) clearCinemaWatchdog();
     var state = (cinemaModeEnabled ? 'on:' : 'off:') + (available ? 'yes' : 'no');
     if (state === lastCinemaReport) return;
     lastCinemaReport = state;
@@ -409,19 +415,22 @@
 
     setCinemaMode: function (enabled) {
       cinemaModeEnabled = !!enabled;
+      clearCinemaWatchdog();
       if (!cinemaModeEnabled) {
         cancelRecovery();
         adaptQuality(null);
       }
-      if (cinemaWatchdog) clearTimeout(cinemaWatchdog);
       if (cinemaModeEnabled) {
         cinemaWatchdog = setTimeout(function () {
+          cinemaWatchdog = null;
           if (cinemaModeEnabled && !cinemaAvailable) {
             post('cinemaUnavailable', { reason: 'player_not_accessible' });
           }
         }, 8000);
       }
-      return applyCinemaMode();
+      var applied = applyCinemaMode();
+      if (applied) clearCinemaWatchdog();
+      return applied;
     },
 
     play: function () {
@@ -529,15 +538,15 @@
   // ── lifecycle ──────────────────────────────────────────────────────────
   scan();
   // Re-scan for late-created players (most SPA players attach after load).
+  // Do not stop scanning on beforeunload: a blocked app-link navigation can
+  // fire it while the WebView stays on the page, and the real player may only
+  // appear after that. The interval disappears with the JS context on a real
+  // navigation.
   var interval = setInterval(scan, 500);
   // Back off once we're clearly on a page with a working player.
   setTimeout(function () {
     if (primary) { clearInterval(interval); interval = setInterval(scan, 2000); }
   }, 15000);
-
-  window.addEventListener('beforeunload', function () {
-    try { clearInterval(interval); } catch (e) {}
-  });
 
   post('ready', { hooks: hooked.length });
 })();
