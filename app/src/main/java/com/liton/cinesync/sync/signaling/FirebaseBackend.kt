@@ -42,7 +42,20 @@ internal object FirebaseBackend {
                 "Firebase Auth needs apiKey and applicationId in firebase-config.json"
             }
             val auth = FirebaseAuth.getInstance(database.app)
-            if (auth.currentUser == null) auth.signInAnonymously().awaitResult()
+            if (auth.currentUser == null) {
+                try {
+                    auth.signInAnonymously().awaitResult()
+                } catch (error: Exception) {
+                    val detail = error.message.orEmpty()
+                    if (detail.contains("ADMIN_ONLY_OPERATION", ignoreCase = true) ||
+                        detail.contains("operation is not allowed", ignoreCase = true)) {
+                        throw IllegalStateException(
+                            "Enable Anonymous Authentication in the Firebase Console.", error,
+                        )
+                    }
+                    throw error
+                }
+            }
         }
         database
     }
