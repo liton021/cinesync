@@ -3,5 +3,5 @@
   "databaseUrl": "https://flowmindbd-default-rtdb.asia-southeast1.firebasedatabase.app",
   "applicationId": "1:654234271595:web:a74d5f8397e1aa93cc562e",
   "apiKey": "AIzaSyDy0WR0Rlmar7UTyhAdbP6FrA53h2dsAWY",
-  "anonymousAuth": false
+  "anonymousAuth": true
 }

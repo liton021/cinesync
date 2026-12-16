@@ -104,6 +104,7 @@ internal class FirebaseRoomTransport(
                 require(create || existing.exists()) { "Room $code was not found" }
                 val authUid = if (FirebaseConfig.load(context = db.app.applicationContext)?.anonymousAuth == true) {
                     FirebaseAuth.getInstance(db.app).currentUser?.uid
+                        ?: error("Anonymous Firebase Auth returned no user")
                 } else null
                 val meta = room.child("meta").transact { data ->
                     val hostId = data.child("hostId").value as? String
@@ -112,19 +113,22 @@ internal class FirebaseRoomTransport(
                         data.child("hostId").value = clientId
                         data.child("createdAt").value = ServerValue.TIMESTAMP
                     }
+                    if (create && hostId != null && hostId != clientId) return@transact false
                     val originalHost = hostId ?: clientId
                     val members = data.child("members")
                     // Preserve the creator when upgrading a legacy room.
                     if (!members.hasChild(originalHost)) members.child(originalHost).value = true
-                    if (!members.hasChild(clientId) && (create || members.childrenCount >= 2L)) return@transact false
-                    members.child(clientId).value = true
+                    if (!members.hasChild(clientId)) {
+                        if (members.childrenCount >= 2L) return@transact false
+                        members.child(clientId).value = true
+                    }
                     authUid?.let { data.child("authMembers").child(it).value = clientId }
                     data.child("protocol").value = 2
                     true
                 } ?: error("This room already belongs to two phones")
                 val role = if (meta.child("hostId").value == clientId) RoomRole.Host else RoomRole.Guest
                 val active = Session(code, room, role)
-                active.connected = true
+                active.connected = db.reference.child(".info/connected").get().awaitResult().value == true
                 val offset = db.getReference(".info/serverTimeOffset").get().awaitResult().value as? Number
                 active.offsetMs = offset?.toLong() ?: 0L
                 active.openedAtMs = active.serverNow()
@@ -204,7 +208,10 @@ internal class FirebaseRoomTransport(
     private suspend fun persistChat(active: Session, message: SyncMessage): Boolean {
         val id = "${message.from}:${message.id}"
         val previous = cache.chats(active.code).firstOrNull { it.id == id }
-        if (previous?.delivery == ChatDelivery.SENT || previous?.delivery == ChatDelivery.DELIVERED) return true
+        if (previous?.delivery == ChatDelivery.SENT || previous?.delivery == ChatDelivery.DELIVERED) {
+            active.emit?.invoke(RoomEvent.ChatStatus(id, previous.delivery))
+            return true
+        }
         val stored = StoredChat(
             message, ChatDelivery.SENDING,
             remoteKey = previous?.remoteKey ?: checkNotNull(active.room.child("chat").push().key),
@@ -331,7 +338,7 @@ internal class FirebaseRoomTransport(
                 delay(5_000L)
             }
         }
-        active.cleanup = { close() }
+        active.cleanup = { this@callbackFlow.close() }
         awaitClose {
             listeners.forEach { (query, listener) -> query.removeEventListener(listener) }
             signals.removeEventListener(signalListener)
@@ -362,7 +369,7 @@ internal class FirebaseRoomTransport(
     )
 
     private fun refreshPartner(active: Session, snapshot: DataSnapshot) {
-        val peer = snapshot.children.filter { it.key != clientId }.firstNotNullOfOrNull { device ->
+        val peer = snapshot.children.asSequence().filter { it.key != clientId }.mapNotNull { device ->
             val connections = if (device.hasChild("ts")) listOf(device) else device.children.toList()
             connections.firstOrNull {
                 val at = (it.child("ts").value as? Number)?.toLong() ?: 0L
@@ -371,10 +378,10 @@ internal class FirebaseRoomTransport(
                 PartnerInfo(device.key!!, connection.child("name").value as? String ?: "Partner",
                     if (connection.child("role").value == "host") RoomRole.Host else RoomRole.Guest)
             }
-        }
+        }.firstOrNull()
         val changed = _partner.value != peer
         _partner.value = peer
-        if (changed) active.emit?.invoke(RoomEvent.PartnerPresence(peer != null))
+        active.emit?.invoke(RoomEvent.PartnerPresence(peer != null))
     }
 
     private suspend fun migrateLegacyChat(room: DatabaseReference, meta: DataSnapshot) {

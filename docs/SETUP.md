@@ -65,40 +65,49 @@ Most of CineSync's Kotlin and Compose code is shared across architectures.
 
 ## Relay (Firebase Realtime Database)
 
-CineSync uses the Realtime Database REST and event-stream APIs. The app config
-only needs the project ID and database URL; the Firebase Web API key is not used
-for room reads or writes.
+CineSync uses the Firebase Android SDK for the persistent connection, presence,
+and chat receipts. The room link and playback snapshot are written to RTDB;
+chat is kept separately from short-lived playback signals. The local outbox
+stores pending chats before trying the network.
 
 1. Create a Firebase project and a Realtime Database in the Firebase console.
 2. Copy the database URL shown for the created instance.
-3. Set `app/src/main/assets/firebase-config.json` using
-   `firebase-config.example.json` as a template.
-4. For controlled testing, rules can allow access to room nodes:
+3. In Firebase Console, enable **Authentication → Sign-in method → Anonymous**.
+4. Set `app/src/main/assets/firebase-config.json` using
+   `firebase-config.example.json` as a template. `applicationId` is the Firebase
+   app ID from Project settings, and `apiKey` is the public client API key. Keep
+   the anonymous authentication setting enabled for the mobile build.
+5. Replace the database rules with membership checks before using rooms:
 
    ```json
    {
      "rules": {
        "rooms": {
          "$code": {
-           ".read": true,
-           ".write": true
+           ".read": "auth != null && data.child('meta/authMembers').child(auth.uid).exists()",
+           ".write": "auth != null && (data.child('meta/authMembers').child(auth.uid).exists() || (!data.exists() && newData.child('meta/authMembers').child(auth.uid).exists()) || (!data.child('meta/authMembers').child(auth.uid).exists() && newData.child('meta/authMembers').child(auth.uid).exists() && data.child('meta/members').numChildren() < 2))",
+           ".validate": "!newData.exists() || (newData.child('meta/members').numChildren() <= 2 && newData.child('meta/authMembers').numChildren() <= 2)"
          }
        }
      }
    }
    ```
 
-   These rules are **not appropriate for an unrestricted public service**. Any
-   person who can guess or learn a room code can read and write that room, and
-   unauthenticated clients can create arbitrary room data. Enable Firebase
-   Authentication and restrict rules before using this for public rooms.
+   A room code acts as its invite. The first authenticated phone creates the
+   room; the second authenticated phone can join it. The database transaction
+   caps membership at two phones. Do not use the former test rules with public
+   rooms: they allowed unauthenticated reads and writes.
 
-5. Rebuild and install the matching ABI variant on each phone. The config asset must
+6. Rebuild and install the matching ABI variant on each phone. The config asset must
    be present at build time.
 
-The app stores chat and playback protocol messages under each room. There is no
-automatic cleanup yet. The UI restores the last 50 chat messages from the
-initial event stream snapshot. Playback events do not count toward that limit.
+The app stores the room URL and last position under `/rooms/<CODE>/playback` and
+restores it paused when no partner is present. Live playback state takes priority
+when the other phone is already in the room. Chat lives under `/chat`, is capped
+at the latest 200 lines, and the UI records an acknowledgement when the partner
+device receives a message. `/signals` contains only transient controls and
+presence; playback controls are discarded when their connection closes. Pending
+chat messages and recent room playback are cached locally as well.
 
 ## Signing and updates
 

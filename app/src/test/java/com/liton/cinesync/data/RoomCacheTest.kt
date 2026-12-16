@@ -19,34 +19,35 @@ import java.io.File
 
 class RoomCacheTest {
     @get:Rule val folder = TemporaryFolder()
-    private suspend fun <T> reopen(block: suspend (RoomCache) -> T): T {
+    private suspend fun withCaches(block: suspend (RoomCache, RoomCache) -> Unit) {
         val job = SupervisorJob()
         try {
             val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) {
                 File(folder.root, "rooms.preferences_pb")
             }
-            return block(PreferencesRoomCache(store))
+            block(PreferencesRoomCache(store), PreferencesRoomCache(store))
         } finally { job.cancelAndJoin() }
     }
     private fun row(index: Int, delivery: ChatDelivery = ChatDelivery.SENT) = StoredChat(
-        SyncMessage("$index", "me", MessageType.CHAT, 0, Payload(text = "message $index")),
+        SyncMessage(id = "$index", from = "me", type = MessageType.CHAT, roomTs = 0,
+            payload = Payload(text = "message $index")),
         delivery, index.toString().padStart(5, '0'), index.toLong(),
     )
 
     @Test fun outboxAndPlaybackSurviveAStoreRestartAndRoomsStaySeparate() = runBlocking {
         val pending = row(1, ChatDelivery.SENDING)
         val saved = SavedRoomState("https://example.com/video", 120_000L)
-        reopen { it.mergeChats("ABCDEF", listOf(pending)); it.saveRoomState("ABCDEF", saved) }
-        reopen {
-            assertEquals(listOf(pending), it.chats("ABCDEF"))
-            assertEquals(saved, it.roomState("ABCDEF"))
-            assertTrue(it.chats("GHJKMN").isEmpty())
-            assertNull(it.roomState("GHJKMN"))
+        withCaches { first, reopened ->
+            first.mergeChats("ABCDEF", listOf(pending)); first.saveRoomState("ABCDEF", saved)
+            assertEquals(listOf(pending), reopened.chats("ABCDEF"))
+            assertEquals(saved, reopened.roomState("ABCDEF"))
+            assertTrue(reopened.chats("GHJKMN").isEmpty())
+            assertNull(reopened.roomState("GHJKMN"))
         }
     }
 
     @Test fun retentionKeepsPendingAndFailedMessagesAndReceiptsCannotRegress() = runBlocking {
-        reopen { cache ->
+        withCaches { cache, _ ->
             cache.mergeChats("ABCDEF", listOf(row(0, ChatDelivery.SENDING), row(1, ChatDelivery.FAILED)) + (2..205).map { row(it) })
             assertEquals(CHAT_HISTORY_LIMIT + 2, cache.chats("ABCDEF").size)
             cache.mergeChats("ABCDEF", listOf(row(205, ChatDelivery.DELIVERED)))

@@ -1,4 +1,7 @@
 {
   "projectId": "your-project-id",
-  "databaseUrl": "https://your-project-default-rtdb.region.firebasedatabase.app"
+  "databaseUrl": "https://your-project-default-rtdb.region.firebasedatabase.app",
+  "applicationId": "1:1234567890:android:your-app-id",
+  "apiKey": "your-public-firebase-api-key",
+  "anonymousAuth": true
 }

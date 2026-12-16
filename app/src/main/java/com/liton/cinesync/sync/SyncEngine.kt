@@ -97,6 +97,7 @@ class SyncEngine(
     private val chatWires = mutableMapOf<String, SyncMessage>()
     private var lastSaved: SavedRoomState? = null
     private var awaitingLiveState = false
+    private var deferredRestore: SavedRoomState? = null
     private var pendingPlayback: PendingPlayback? = null
 
     private data class PendingPlayback(
@@ -196,10 +197,8 @@ class SyncEngine(
         transport.loadRoomState()?.let { saved ->
             if (saved.url.startsWith("https://", true) || saved.url.startsWith("http://", true)) {
                 applyContentUrl(saved.url, fromPartner = false)
-                // Time in an empty room never advances. An existing participant's
-                // live reply replaces this paused restore, even for the creator.
-                pendingPlayback = PendingPlayback(saved.positionMs.coerceAtLeast(0L), false,
-                    saved.rate.coerceIn(0.25f, 3f), now())
+                deferredRestore = saved
+                if (peer == null) restoreSavedPosition(saved)
                 _state.value = _state.value.copy(localPlayer = PlayerState(
                     positionMs = saved.positionMs.coerceAtLeast(0L), durationMs = saved.durationMs.coerceAtLeast(0L),
                     rate = saved.rate.coerceIn(0.25f, 3f),
@@ -273,6 +272,7 @@ class SyncEngine(
         pendingNudge = false
         pendingPlayback = null
         awaitingLiveState = false
+        deferredRestore = null
         lastSaved = null
         drift.reset()
     }
@@ -483,7 +483,7 @@ class SyncEngine(
         val url = state.contentUrl ?: return
         if (state.roomCode == null || awaitingLiveState || pendingPlayback != null) return
         if (!force && (state.roomRole == RoomRole.Guest && state.partnerPresent ||
-                !state.localPlayer.hooked || state.waitingForPartner || pausedByPage)) return
+                !state.localPlayer.hooked || state.waitingForPartner)) return
         val p = state.localPlayer
         val snapshot = SavedRoomState(url, sampledPosition(p, now()), p.durationMs, p.paused, lastRate)
         if (snapshot == lastSaved) return
@@ -613,6 +613,10 @@ class SyncEngine(
             is RoomEvent.Message -> handleMessage(event.message)
             is RoomEvent.PartnerPresence -> {
                 if (!event.present) clearPartnerWait(resume = true)
+                if (!event.present && awaitingLiveState) {
+                    awaitingLiveState = false
+                    deferredRestore?.let(::restoreSavedPosition)
+                }
                 _state.value = _state.value.copy(
                     partnerPresent = event.present, partnerName = transport.partner.value?.name ?: _state.value.partnerName,
                 )
@@ -633,6 +637,15 @@ class SyncEngine(
             }
             is RoomEvent.Failed -> _state.value = _state.value.copy(toast = event.reason)
         }
+    }
+
+    private fun restoreSavedPosition(saved: SavedRoomState) {
+        pendingPlayback = PendingPlayback(saved.positionMs.coerceAtLeast(0L), false,
+            saved.rate.coerceIn(0.25f, 3f), now())
+        _state.value = _state.value.copy(localPlayer = _state.value.localPlayer.copy(
+            positionMs = saved.positionMs.coerceAtLeast(0L), durationMs = saved.durationMs.coerceAtLeast(0L),
+            paused = true, rate = saved.rate.coerceIn(0.25f, 3f),
+        ))
     }
 
     private suspend fun sendHello() = send(MessageType.HELLO, Payload(

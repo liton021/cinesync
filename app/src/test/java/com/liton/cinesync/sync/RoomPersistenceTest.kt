@@ -91,8 +91,8 @@ class RoomPersistenceTest {
         engine.joinRoom("ABCDEF")
         assertEquals(RoomRole.Host, engine.state.value.roomRole)
         runCurrent()
-        relay.inbox.emit(RoomEvent.Message(SyncMessage("state", "guest", MessageType.STATE, 0L,
-            Payload(url = saved.url, pos = 800_000L, playing = true))))
+        relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "state", from = "guest", type = MessageType.STATE, roomTs = 0L,
+            payload = Payload(url = saved.url, pos = 800_000L, playing = true))))
         runCurrent()
         assertEquals(PlayerCommand.SeekTo(800_000L, true), player.commands.last())
         assertFalse(engine.state.value.localPlayer.paused)
@@ -105,9 +105,10 @@ class RoomPersistenceTest {
         val engine = SyncEngine(player, relay, backgroundScope, "guest", now = { testScheduler.currentTime })
         engine.joinRoom("ABCDEF")
         runCurrent()
-        relay.inbox.emit(RoomEvent.Message(SyncMessage("state", "host", MessageType.STATE, 0L,
-            Payload(url = saved.url, pos = 720_000L, playing = true))))
         engine.setPlayerState(PlayerState(hooked = true, durationMs = saved.durationMs))
+        relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "state", from = "host", type = MessageType.STATE, roomTs = 0L,
+            payload = Payload(url = saved.url, pos = 720_000L, playing = true))))
+        runCurrent()
         assertEquals(PlayerCommand.SeekTo(720_000L, true), player.commands.last())
         engine.onLocalPause(720_000L)
         advanceTimeBy(2_000)

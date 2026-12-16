@@ -12,3 +12,6 @@
 -keep,includedescriptorclasses class dev.cinesync.**$$serializer { *; }
 -keepclassmembers class dev.cinesync.** { *** Companion; }
 -keepclasseswithmembers class dev.cinesync.** { kotlinx.serialization.KSerializer serializer(...); }
+-keep,includedescriptorclasses class com.liton.cinesync.**$$serializer { *; }
+-keepclassmembers class com.liton.cinesync.** { *** Companion; }
+-keepclasseswithmembers class com.liton.cinesync.** { kotlinx.serialization.KSerializer serializer(...); }
