@@ -702,6 +702,7 @@ class SyncEngine(
                     else -> player.send(PlayerCommand.SeekTo(target, playing))
                 }
                 if (!_state.value.localPlayer.hooked) pendingPlayback = PendingPlayback(target, playing, lastRate, now())
+                persistPlayback(force = true)
             }
             MessageType.HEARTBEAT, MessageType.BUFFERING -> handlePlayerReport(msg)
             MessageType.STATE_REQ -> launch { sendState() }
@@ -726,6 +727,7 @@ class SyncEngine(
                 lastRate = p.rate?.coerceIn(0.25f, 3f) ?: 1f
                 player.send(PlayerCommand.SeekTo(target, playing))
                 if (!_state.value.localPlayer.hooked) pendingPlayback = PendingPlayback(target, playing, lastRate, now())
+                persistPlayback(force = true)
             }
             MessageType.CLOCK_REQ -> {
                 val t1 = now()
@@ -746,10 +748,20 @@ class SyncEngine(
     private fun handlePlayerReport(msg: SyncMessage) {
         val receivedAt = now()
         val sentAt = localSendTime(msg, receivedAt)
+        val p = msg.payload
+        if (awaitingLiveState && _state.value.roomRole == RoomRole.Guest && p.pos != null && p.playing != null) {
+            val playing = p.playing
+            val target = (p.pos + if (playing) receivedAt - sentAt else 0L).coerceAtLeast(0L)
+            recordControl(target, playing, local = false)
+            if (p.rate != null) lastRate = p.rate.coerceIn(0.25f, 3f)
+            player.send(PlayerCommand.SeekTo(target, playing))
+            if (!_state.value.localPlayer.hooked) pendingPlayback = PendingPlayback(target, playing, lastRate, now())
+            persistPlayback(force = true)
+            return
+        }
         // Neither an in-flight heartbeat nor an older stall may undo a control.
         if (sentAt <= (lastPositionAtMs ?: -1L) || sentAt <= (lastPeerReportAtMs ?: -1L)) return
         lastPeerReportAtMs = sentAt
-        val p = msg.payload
         // The partner may still be paused while our PLAY is in transit, or
         // its site may have stopped the video locally. Only a room control
         // may pause this player. Ignore the conflicting position as well.
