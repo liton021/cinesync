@@ -5,7 +5,11 @@ import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.Query
+import com.google.firebase.database.ValueEventListener
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -68,4 +72,24 @@ internal suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine 
             else continuation.resumeWithException(task.exception ?: IllegalStateException("Firebase request failed"))
         }
     }
+}
+
+/** .info values live in the SDK's local info tree; get() sends a server read instead. */
+internal suspend fun Query.awaitValue(
+    accept: (DataSnapshot) -> Boolean = { true },
+): DataSnapshot = suspendCancellableCoroutine { continuation ->
+    val listener = object : ValueEventListener {
+        override fun onDataChange(snapshot: DataSnapshot) {
+            if (!accept(snapshot)) return
+            removeEventListener(this)
+            if (continuation.isActive) continuation.resume(snapshot)
+        }
+
+        override fun onCancelled(error: DatabaseError) {
+            removeEventListener(this)
+            if (continuation.isActive) continuation.resumeWithException(error.toException())
+        }
+    }
+    addValueEventListener(listener)
+    continuation.invokeOnCancellation { removeEventListener(listener) }
 }

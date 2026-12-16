@@ -93,10 +93,12 @@ internal class FirebaseRoomTransport(
     private suspend fun open(code: String, create: Boolean): Result<Unit> {
         close()
         _status.value = ConnectionStatus.CONNECTING
+        var step = "sign-in"
         return try {
             withTimeout(20_000L) {
                 require(code.matches(Regex("[A-Z0-9]{4,8}"))) { "Invalid room code" }
                 val db = databaseProvider()
+                step = "room metadata"
                 val room = db.reference.child("rooms").child(code)
                 // Fetch before the transaction: a guest must not mistake an empty local
                 // cache for a missing room and abort before contacting the server.
@@ -106,6 +108,7 @@ internal class FirebaseRoomTransport(
                     FirebaseAuth.getInstance(db.app).currentUser?.uid
                         ?: error("Anonymous Firebase Auth returned no user")
                 } else null
+                step = "room membership"
                 val meta = room.child("meta").transact { data ->
                     val hostId = data.child("hostId").value as? String
                     if (hostId == null) {
@@ -128,15 +131,21 @@ internal class FirebaseRoomTransport(
                 } ?: error("This room already belongs to two phones")
                 val role = if (meta.child("hostId").value == clientId) RoomRole.Host else RoomRole.Guest
                 val active = Session(code, room, role)
-                active.connected = db.reference.child(".info/connected").get().awaitResult().value == true
-                val offset = db.getReference(".info/serverTimeOffset").get().awaitResult().value as? Number
+                step = "connection status"
+                // .info is maintained locally by Firebase. get() tries to read it
+                // from the server and fails even after membership was committed.
+                db.getReference(".info/connected").awaitValue { it.value == true }
+                active.connected = true
+                val offset = db.getReference(".info/serverTimeOffset").awaitValue().value as? Number
                 active.offsetMs = offset?.toLong() ?: 0L
                 active.openedAtMs = active.serverNow()
+                step = "saved playback"
                 val remoteState = readState(room.child("playback").get().awaitResult())
                 val cachedState = cache.roomState(code)
                 active.saved = listOfNotNull(remoteState, cachedState).maxByOrNull { it.updatedAtMs }
                 active.saved?.let { cache.saveRoomState(code, it) }
                 refreshPartner(active, active.presence.get().awaitResult())
+                step = "chat history"
                 migrateLegacyChat(room, meta)
                 session = active
                 _status.value = ConnectionStatus.CONNECTED
@@ -146,12 +155,14 @@ internal class FirebaseRoomTransport(
             }
             Result.success(Unit)
         } catch (error: TimeoutCancellationException) {
+            Log.w(TAG, "Room open timed out at $step", error)
             _status.value = ConnectionStatus.ERROR
             Result.failure(IllegalStateException("The relay did not respond. Try again.", error))
         } catch (error: CancellationException) {
             _status.value = ConnectionStatus.ERROR
             throw error
         } catch (error: Exception) {
+            Log.w(TAG, "Room open failed at $step", error)
             _status.value = ConnectionStatus.ERROR
             Result.failure(error)
         }

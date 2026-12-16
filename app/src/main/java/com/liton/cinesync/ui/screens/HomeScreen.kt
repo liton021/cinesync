@@ -53,9 +53,7 @@ fun HomeScreen(
         error = null
         scope.launch {
             onOpenRoom(code, host).onFailure {
-                error = it.message?.takeIf { message -> message.startsWith("Enable Anonymous Authentication") }
-                    ?: if (host) "Couldn’t create the room. Check your connection and try again."
-                    else "Couldn’t join $code. Check your code and connection."
+                error = roomOpenErrorMessage(it, code, host)
             }
             opening = null
         }

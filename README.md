@@ -110,8 +110,10 @@ If that file is absent the app still builds and runs, but cross-device rooms are
 
 ## Current status
 
-The next feature release, `v0.5.0`, restores each room's saved video and paused
-position and adds acknowledged, retryable chat. `v0.4.7` makes video players
+`v0.5.1` fixes room creation and joining after the Firebase SDK migration, and
+distinguishes service access errors from connection problems. `v0.5.0` restores
+each room's saved video and paused position and adds acknowledged, retryable
+chat. `v0.4.7` makes video players
 inside nested iframes fill the room video area and hide the wrapper site's
 headers and sidebars. `v0.4.6` fixed player detection
 on pages that attempt an app-link redirect and lets sites that reject WebView's

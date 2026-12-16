@@ -130,6 +130,12 @@ room reads and writes for testing only.
 - [x] Retain bounded chat history, migrate existing room messages, and track partner presence with disconnect cleanup.
 - [x] Require Firebase Anonymous Authentication and document membership rules for public builds.
 
+## v0.5.1 — Room connection recovery
+
+- [x] Read Firebase connection status and server clock through SDK listeners when opening rooms.
+- [x] Explain access errors, missing/full rooms and timeouts without blaming every failure on internet connectivity.
+- [x] Add an opt-in Android SDK test for live room creation, reopening and chat delivery.
+
 ## Future
 
 - [ ] Voice chat (WebRTC audio)
