@@ -104,6 +104,11 @@ internal class FirebaseRoomTransport(
                 // cache for a missing room and abort before contacting the server.
                 val existing = room.child("meta").get().awaitResult()
                 require(create || existing.exists()) { "Room $code was not found" }
+                if (!create && existing.child("members").childrenCount >= 2L &&
+                    !existing.child("members").hasChild(clientId)
+                ) {
+                    error("This room already belongs to two phones")
+                }
                 val authUid = if (FirebaseConfig.load(context = db.app.applicationContext)?.anonymousAuth == true) {
                     FirebaseAuth.getInstance(db.app).currentUser?.uid
                         ?: error("Anonymous Firebase Auth returned no user")

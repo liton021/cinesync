@@ -150,4 +150,5 @@ jobs:
             phone-crash-attempt1.txt
             phone-player.txt
             phone-relay.txt
+            phone-firebase-results.txt
           if-no-files-found: warn

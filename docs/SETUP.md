@@ -95,7 +95,7 @@ stores pending chats before trying the network.
             ".write": "auth != null && (data.child('meta/authMembers').child(auth.uid).exists() || (!data.exists() && newData.child('meta/authMembers').child(auth.uid).exists()) || (!data.child('meta/authMembers').child(auth.uid).exists() && newData.child('meta/authMembers').child(auth.uid).exists() && data.child('meta/members').numChildren() < 2))",
             ".validate": "!newData.exists() || (newData.child('meta/members').numChildren() <= 2 && newData.child('meta/authMembers').numChildren() <= 2)",
             "meta": {
-              ".read": "auth != null && (!data.exists() || data.child('authMembers').child(auth.uid).exists() || data.child('members').numChildren() < 2)"
+              ".read": "auth != null"
             }
          }
        }
@@ -120,7 +120,10 @@ stores pending chats before trying the network.
 
 If room creation reports **Enable Anonymous Authentication in the Firebase
 Console**, the sign-in provider is still disabled or the API key belongs to a
-different project.
+different project. If joining says a room already belongs to two phones, both
+membership slots are used; create a new room code for a different pair. Signed-in
+phones can read `meta` to identify a full room, while chat, playback and
+presence still require membership.
 
 The app stores the room URL and last position under `/rooms/<CODE>/playback` and
 restores it paused when no partner is present. Live playback state takes priority
