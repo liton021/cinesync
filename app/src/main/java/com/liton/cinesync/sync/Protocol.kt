@@ -37,6 +37,9 @@ object SyncConstants {
     /** How often to re-measure the clock offset. */
     const val CLOCK_RESYNC_INTERVAL_MS = 30_000L
 
+    /** How often the room's shared link and playback position are saved. */
+    const val STATE_SAVE_INTERVAL_MS = 5_000L
+
     /** If no agent hook arrives in this window, offer manual mode. */
     const val AGENT_DETECT_TIMEOUT_MS = 8_000L
 

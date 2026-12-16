@@ -110,6 +110,7 @@ fun RoomScreen(
     onSendChat: (String) -> Unit,
     unreadChatCount: Int = 0,
     onChatRead: () -> Unit = {},
+    onRetryChat: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -304,6 +305,7 @@ fun RoomScreen(
                     ChatPanel(
                         messages = chatMessages, draft = chatDraft,
                         onDraftChange = onChatDraftChange, onSend = onSendChat,
+                        onRetry = onRetryChat,
                         modifier = Modifier.weight(1f), partnerPresent = partnerPresent,
                     )
                 }
@@ -312,6 +314,7 @@ fun RoomScreen(
                 ChatPanel(
                     messages = chatMessages, draft = chatDraft, onDraftChange = onChatDraftChange,
                     onSend = onSendChat, partnerPresent = partnerPresent, onClose = { chatOpen = false },
+                    onRetry = onRetryChat,
                     shape = AbsoluteRoundedCornerShape(topRight = 16.dp, bottomRight = 16.dp),
                     modifier = Modifier.align(AbsoluteAlignment.CenterLeft).width(railWidth).fillMaxHeight()
                         .absoluteOffset(x = rail - railWidth).displayCutoutPadding(),

@@ -2,325 +2,455 @@ package com.liton.cinesync.sync.signaling
 
 import android.content.Context
 import android.util.Log
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.database.ChildEventListener
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.DatabaseReference
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.MutableData
+import com.google.firebase.database.Query
+import com.google.firebase.database.ServerValue
+import com.google.firebase.database.Transaction
+import com.google.firebase.database.ValueEventListener
+import com.liton.cinesync.data.CHAT_HISTORY_LIMIT
+import com.liton.cinesync.data.PreferencesRoomCache
+import com.liton.cinesync.data.RoomCache
+import com.liton.cinesync.data.StoredChat
+import com.liton.cinesync.sync.ChatDelivery
 import com.liton.cinesync.sync.MessageType
 import com.liton.cinesync.sync.SyncMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
-import java.io.BufferedReader
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-/**
- * Real relay transport backed by a Firebase Realtime Database.
- *
- * Layout in the database:
- * ```
- * /rooms/<CODE>/meta.json                 { hostId, createdAt }
- * /rooms/<CODE>/messages.json             push-id -> SyncMessage
- * /rooms/<CODE>/presence/<clientId>.json  { name, role, ts }
- * ```
- *
- * Messages are published with a plain POST and received over the Realtime
- * Database event stream (server-sent events), so no SDK or Google services
- * plugin is needed — just a database URL and a web API key in
- * `assets/firebase-config.json`.
- *
- * This is a two-person app, so the trade-off is explicit: the room code is the
- * only thing keeping a room private, and the database rules must be tightened
- * before this is used for anything sensitive (see docs/SETUP.md).
- */
+/** SDK relay: durable chat/outbox, one playback snapshot and bounded, expiring live signals. */
 internal class FirebaseRoomTransport(
     context: Context,
     private val clientId: String,
     private val nameProvider: () -> String = { "Movie fan" },
+    private val cache: RoomCache = PreferencesRoomCache(context),
+    private val databaseProvider: suspend () -> FirebaseDatabase = { FirebaseBackend.database(context.applicationContext) },
 ) : RoomTransport {
-
-    private val appContext = context.applicationContext
-
-    // Resolved lazily: the first lookup may probe several hostnames over the
-    // network, which must not happen while the composition is building the UI.
-    private val baseUrl: String? by lazy { FirebaseConfig.databaseUrl(appContext) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-
     private val _status = MutableStateFlow(ConnectionStatus.DISCONNECTED)
-    override val status: StateFlow<ConnectionStatus> = _status.asStateFlow()
-
+    override val status = _status.asStateFlow()
     private val _partner = MutableStateFlow<PartnerInfo?>(null)
-    override val partner: StateFlow<PartnerInfo?> = _partner.asStateFlow()
+    override val partner = _partner.asStateFlow()
+    override val roomRole: RoomRole? get() = session?.role
+    private val writeMutex = Mutex()
+    private val chatWrites = mutableMapOf<String, Deferred<Boolean>>()
+    @Volatile private var session: Session? = null
 
-    private var roomCode: String? = null
-
-    private var role: RoomRole = RoomRole.Guest
-    private var presenceJob: Job? = null
-
-    @Volatile
-    private var closed = false
-
-    override suspend fun openAsHost(code: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val base = baseUrl
-        if (base.isNullOrBlank()) {
-            return@withContext Result.failure(IllegalStateException("No relay configured"))
-        }
-        roomCode = code
-        role = RoomRole.Host
-        closed = false
-        _status.value = ConnectionStatus.CONNECTING
-
-        val meta = buildJsonObject {
-            put("hostId", clientId)
-            put("createdAt", System.currentTimeMillis())
-        }.toString()
-        if (request("PUT", "/rooms/$code/meta.json", meta) == null) {
-            _status.value = ConnectionStatus.ERROR
-            return@withContext Result.failure(IllegalStateException("Could not reach the relay"))
-        }
-        _status.value = ConnectionStatus.CONNECTED
-        startPresence(code)
-        Result.success(Unit)
+    private class Session(
+        val code: String,
+        val room: DatabaseReference,
+        val role: RoomRole,
+        val token: String = UUID.randomUUID().toString(),
+    ) {
+        var offsetMs = 0L
+        var openedAtMs = System.currentTimeMillis()
+        var connected = false
+        var signalSequence = 0L
+        var saved: SavedRoomState? = null
+        var emit: ((RoomEvent) -> Unit)? = null
+        var cleanup: (() -> Unit)? = null
+        val receivedSignals = LinkedHashSet<String>()
+        val receipted = hashSetOf<String>()
+        val presence: DatabaseReference get() = room.child("presence")
+        fun serverNow() = System.currentTimeMillis() + offsetMs
     }
 
-    override suspend fun joinAsGuest(code: String, hostAddress: String): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            val base = baseUrl
-            if (base.isNullOrBlank()) {
-                return@withContext Result.failure(IllegalStateException("No relay configured"))
-            }
-            roomCode = code
-            role = RoomRole.Guest
-            closed = false
-            _status.value = ConnectionStatus.CONNECTING
+    override suspend fun openAsHost(code: String) = open(code, create = true)
+    override suspend fun joinAsGuest(code: String, hostAddress: String) = open(code, create = false)
 
-            val meta = request("GET", "/rooms/$code/meta.json", null)
-            if (meta == null || meta.trim() == "null" || meta.isBlank()) {
-                _status.value = ConnectionStatus.ERROR
-                return@withContext Result.failure(IllegalStateException("Room $code was not found"))
+    private suspend fun open(code: String, create: Boolean): Result<Unit> {
+        close()
+        _status.value = ConnectionStatus.CONNECTING
+        return try {
+            withTimeout(20_000L) {
+                require(code.matches(Regex("[A-Z0-9]{4,8}"))) { "Invalid room code" }
+                val db = databaseProvider()
+                val room = db.reference.child("rooms").child(code)
+                // Fetch before the transaction: a guest must not mistake an empty local
+                // cache for a missing room and abort before contacting the server.
+                val existing = room.child("meta").get().awaitResult()
+                require(create || existing.exists()) { "Room $code was not found" }
+                val authUid = if (FirebaseConfig.load(context = db.app.applicationContext)?.anonymousAuth == true) {
+                    FirebaseAuth.getInstance(db.app).currentUser?.uid
+                } else null
+                val meta = room.child("meta").transact { data ->
+                    val hostId = data.child("hostId").value as? String
+                    if (hostId == null) {
+                        if (!create) return@transact false
+                        data.child("hostId").value = clientId
+                        data.child("createdAt").value = ServerValue.TIMESTAMP
+                    }
+                    val originalHost = hostId ?: clientId
+                    val members = data.child("members")
+                    // Preserve the creator when upgrading a legacy room.
+                    if (!members.hasChild(originalHost)) members.child(originalHost).value = true
+                    if (!members.hasChild(clientId) && (create || members.childrenCount >= 2L)) return@transact false
+                    members.child(clientId).value = true
+                    authUid?.let { data.child("authMembers").child(it).value = clientId }
+                    data.child("protocol").value = 2
+                    true
+                } ?: error("This room already belongs to two phones")
+                val role = if (meta.child("hostId").value == clientId) RoomRole.Host else RoomRole.Guest
+                val active = Session(code, room, role)
+                active.connected = true
+                val offset = db.getReference(".info/serverTimeOffset").get().awaitResult().value as? Number
+                active.offsetMs = offset?.toLong() ?: 0L
+                active.openedAtMs = active.serverNow()
+                active.saved = listOfNotNull(readState(room.child("playback").get().awaitResult()), cache.roomState(code))
+                    .maxByOrNull { it.updatedAtMs }
+                active.saved?.let { cache.saveRoomState(code, it) }
+                refreshPartner(active, active.presence.get().awaitResult())
+                migrateLegacyChat(room, meta)
+                session = active
+                _status.value = ConnectionStatus.CONNECTED
             }
-            _status.value = ConnectionStatus.CONNECTED
-            startPresence(code)
             Result.success(Unit)
+        } catch (error: TimeoutCancellationException) {
+            _status.value = ConnectionStatus.ERROR
+            Result.failure(IllegalStateException("The relay did not respond. Try again.", error))
+        } catch (error: CancellationException) {
+            _status.value = ConnectionStatus.ERROR
+            throw error
+        } catch (error: Exception) {
+            _status.value = ConnectionStatus.ERROR
+            Result.failure(error)
         }
+    }
+
+    override suspend fun loadRoomState(): SavedRoomState? = session?.saved
+
+    override fun saveRoomState(state: SavedRoomState) {
+        val active = session ?: return
+        val snapshot = state.copy(updatedAtMs = active.serverNow())
+        active.saved = snapshot
+        scope.launch {
+            cache.saveRoomState(active.code, snapshot)
+            if (!active.connected) return@launch
+            try {
+                active.room.child("playback").transact { current ->
+                    val previous = (current.child("updatedAtMs").value as? Number)?.toLong() ?: 0L
+                    if (previous > snapshot.updatedAtMs) return@transact false
+                    current.value = mapOf(
+                        "url" to snapshot.url, "positionMs" to snapshot.positionMs,
+                        "durationMs" to snapshot.durationMs, "paused" to snapshot.paused,
+                        "rate" to snapshot.rate.toDouble(), "updatedAtMs" to snapshot.updatedAtMs,
+                        "serverUpdatedAt" to ServerValue.TIMESTAMP, "updatedBy" to clientId,
+                    )
+                    true
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Playback save failed: ${error.message}")
+            }
+        }
+    }
 
     override suspend fun send(message: SyncMessage) {
-        val code = roomCode ?: return
-        val body = json.encodeToString(SyncMessage.serializer(), message)
-        withContext(Dispatchers.IO) {
-            request("POST", "/rooms/$code/messages.json", body)
+        if (message.type == MessageType.CHAT) { sendChat(message); return }
+        val active = session ?: return
+        // Offline controls have no meaning in a later session.
+        if (!active.connected) return
+        val slot = synchronized(active) { (active.signalSequence++ % SIGNAL_SLOTS).toString() }
+        active.room.child("signals/$clientId/${active.token}/$slot").setValue(
+            mapOf("message" to message.toMap(), "sentAtMs" to active.serverNow()),
+        ).addOnFailureListener { Log.w(TAG, "Live signal failed: ${it.message}") }
+    }
+
+    override suspend fun sendChat(message: SyncMessage): Boolean {
+        val active = session ?: return false
+        val id = "${message.from}:${message.id}"
+        val key = "${active.code}:$id"
+        val job = writeMutex.withLock {
+            chatWrites[key]?.takeUnless { it.isCompleted } ?: scope.async {
+                persistChat(active, message)
+            }.also { chatWrites[key] = it }
+        }
+        return try { job.await() } finally {
+            writeMutex.withLock { if (chatWrites[key] === job && job.isCompleted) chatWrites.remove(key) }
         }
     }
 
-    override fun events(): Flow<RoomEvent> = channelFlow {
-        val code = roomCode
-        if (code == null) {
-            trySend(RoomEvent.Failed("No room is open"))
-            close()
-            return@channelFlow
+    private suspend fun persistChat(active: Session, message: SyncMessage): Boolean {
+        val id = "${message.from}:${message.id}"
+        val previous = cache.chats(active.code).firstOrNull { it.id == id }
+        if (previous?.delivery == ChatDelivery.SENT || previous?.delivery == ChatDelivery.DELIVERED) return true
+        val stored = StoredChat(
+            message, ChatDelivery.SENDING,
+            remoteKey = previous?.remoteKey ?: checkNotNull(active.room.child("chat").push().key),
+            createdAtMs = previous?.createdAtMs ?: active.serverNow(),
+        )
+        cache.mergeChats(active.code, listOf(stored))
+        active.emit?.invoke(RoomEvent.ChatStatus(id, ChatDelivery.SENDING))
+        return try {
+            // updateChildren preserves a partner's receipt if the server accepted
+            // an earlier attempt just before the sender lost its connection.
+            active.room.child("chat/${stored.remoteKey}").updateChildren(
+                message.toMap() + mapOf("createdAtMs" to stored.createdAtMs),
+            ).awaitResult()
+            cache.mergeChats(active.code, listOf(stored.copy(delivery = ChatDelivery.SENT)))
+            active.emit?.invoke(RoomEvent.ChatStatus(id, ChatDelivery.SENT))
+            pruneChat(active)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            cache.mergeChats(active.code, listOf(stored.copy(delivery = ChatDelivery.FAILED)))
+            active.emit?.invoke(RoomEvent.ChatStatus(id, ChatDelivery.FAILED))
+            false
         }
+    }
 
-        while (isActive && !closed) {
-            try {
-                withContext(Dispatchers.IO) {
-                    streamMessages(code) { event -> trySend(event) }
+    override fun events(): Flow<RoomEvent> = callbackFlow {
+        val active = session
+        if (active == null) { close(); return@callbackFlow }
+        val listeners = mutableListOf<Pair<Query, ValueEventListener>>()
+        val snapshots = Channel<DataSnapshot>(Channel.UNLIMITED)
+        var presenceSnapshot: DataSnapshot? = null
+        active.emit = { trySend(it) }
+        fun listen(query: Query, block: (DataSnapshot) -> Unit) {
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) = block(snapshot)
+                override fun onCancelled(error: DatabaseError) {
+                    trySend(RoomEvent.Failed(error.message))
                 }
-            } catch (e: Exception) {
-                if (!closed) Log.w(TAG, "relay stream failed: ${e.message}")
             }
-            if (closed) break
-            _status.value = ConnectionStatus.RECONNECTING
-            delay(RETRY_DELAY_MS)
+            listeners += query to listener
+            query.addValueEventListener(listener)
         }
-        if (closed) _status.value = ConnectionStatus.DISCONNECTED
-    }
+        val local = cache.chats(active.code)
+        trySend(RoomEvent.ChatHistory(local.map { it.message }, local.associate { it.id to it.delivery }))
+        // Flush only the current room's durable outbox. Failed writes remain tappable.
+        local.filter { it.message.from == clientId && it.delivery == ChatDelivery.SENDING }.forEach {
+            launch { sendChat(it.message) }
+        }
+        val chatCollector = launch(Dispatchers.IO) {
+            for (snapshot in snapshots) {
+                val cached = cache.chats(active.code).associateBy { it.id }
+                val rows = snapshot.children.mapNotNull { child ->
+                    val message = decodeMessage(child.value) ?: return@mapNotNull null
+                    if (message.type != MessageType.CHAT || message.payload.text.isNullOrBlank()) return@mapNotNull null
+                    val id = "${message.from}:${message.id}"
+                    val mine = message.from == clientId
+                    val delivered = child.child("deliveredBy").children.any { it.key != message.from }
+                    val delivery = when {
+                        !mine || delivered -> ChatDelivery.DELIVERED
+                        else -> cached[id]?.delivery ?: ChatDelivery.SENT
+                    }
+                    StoredChat(message, delivery, child.key!!,
+                        (child.child("createdAtMs").value as? Number)?.toLong() ?: 0L)
+                }
+                // Persist incoming messages before acknowledging delivery to the sender.
+                cache.mergeChats(active.code, rows)
+                trySend(RoomEvent.ChatHistory(rows.map { it.message }, rows.associate { it.id to it.delivery }))
+                for (row in rows) {
+                    if (row.message.from == clientId || !active.receipted.add(row.remoteKey)) continue
+                    active.room.child("chat/${row.remoteKey}/deliveredBy/$clientId")
+                        .setValue(ServerValue.TIMESTAMP).addOnFailureListener {
+                            synchronized(active.receipted) { active.receipted.remove(row.remoteKey) }
+                        }
+                }
+            }
+        }
+        listen(active.room.child("chat").orderByKey().limitToLast(CHAT_HISTORY_LIMIT)) { snapshots.trySend(it) }
+        listen(active.room.database.getReference(".info/serverTimeOffset")) {
+            active.offsetMs = (it.value as? Number)?.toLong() ?: 0L
+        }
+        listen(active.presence) {
+            presenceSnapshot = it
+            refreshPartner(active, it)
+        }
+        val ownPresence = active.presence.child("$clientId/${active.token}")
+        val ownSignals = active.room.child("signals/$clientId/${active.token}")
+        listen(active.room.database.getReference(".info/connected")) { snapshot ->
+            active.connected = snapshot.value == true
+            _status.value = if (active.connected) ConnectionStatus.CONNECTED else ConnectionStatus.RECONNECTING
+            trySend(RoomEvent.Status(_status.value))
+            if (active.connected) {
+                launch {
+                    ownPresence.onDisconnect().removeValue().awaitResult()
+                    ownSignals.onDisconnect().removeValue().awaitResult()
+                    if (session === active) ownPresence.setValue(presenceValue(active))
+                }
+            }
+        }
+        val signals = active.room.child("signals")
+        val signalListener = object : ChildEventListener {
+            private fun receive(snapshot: DataSnapshot) {
+                if (snapshot.key == clientId) return
+                for (connection in snapshot.children) for (slot in connection.children) {
+                    val sentAt = (slot.child("sentAtMs").value as? Number)?.toLong() ?: continue
+                    if (sentAt < active.openedAtMs || active.serverNow() - sentAt !in -1000L..SIGNAL_TTL_MS) continue
+                    val message = decodeMessage(slot.child("message").value) ?: continue
+                    if (!active.receivedSignals.add("${message.from}:${message.id}")) continue
+                    while (active.receivedSignals.size > 256) active.receivedSignals.remove(active.receivedSignals.first())
+                    trySend(RoomEvent.Message(message))
+                }
+            }
+            override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) = receive(snapshot)
+            override fun onChildChanged(snapshot: DataSnapshot, previousChildName: String?) = receive(snapshot)
+            override fun onChildRemoved(snapshot: DataSnapshot) = Unit
+            override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) = Unit
+            override fun onCancelled(error: DatabaseError) { trySend(RoomEvent.Failed(error.message)) }
+        }
+        signals.addChildEventListener(signalListener)
+        val presenceJob = launch {
+            while (isActive) {
+                if (active.connected) ownPresence.setValue(presenceValue(active))
+                presenceSnapshot?.let { refreshPartner(active, it) }
+                delay(5_000L)
+            }
+        }
+        active.cleanup = { close() }
+        awaitClose {
+            listeners.forEach { (query, listener) -> query.removeEventListener(listener) }
+            signals.removeEventListener(signalListener)
+            active.emit = null
+            active.cleanup = null
+            snapshots.close()
+            chatCollector.cancel()
+            presenceJob.cancel()
+        }
+    }.buffer(Channel.UNLIMITED)
 
     override fun close() {
-        closed = true
-        val code = roomCode
-        roomCode = null
-        presenceJob?.cancel()
-        presenceJob = null
-        _status.value = ConnectionStatus.DISCONNECTED
+        val previous = session
+        session = null
+        previous?.cleanup?.invoke()
+        previous?.let {
+            it.connected = false
+            it.presence.child("$clientId/${it.token}").removeValue()
+            it.room.child("signals/$clientId/${it.token}").removeValue()
+        }
         _partner.value = null
-        if (code != null) {
-            scope.launch {
-                request("DELETE", "/rooms/$code/presence/$clientId.json", null)
+        _status.value = ConnectionStatus.DISCONNECTED
+    }
+
+    private fun presenceValue(active: Session) = mapOf(
+        "name" to nameProvider().take(40), "role" to if (active.role == RoomRole.Host) "host" else "guest",
+        "ts" to ServerValue.TIMESTAMP,
+    )
+
+    private fun refreshPartner(active: Session, snapshot: DataSnapshot) {
+        val peer = snapshot.children.filter { it.key != clientId }.firstNotNullOfOrNull { device ->
+            val connections = if (device.hasChild("ts")) listOf(device) else device.children.toList()
+            connections.firstOrNull {
+                val at = (it.child("ts").value as? Number)?.toLong() ?: 0L
+                active.serverNow() - at in -1000L..15_000L
+            }?.let { connection ->
+                PartnerInfo(device.key!!, connection.child("name").value as? String ?: "Partner",
+                    if (connection.child("role").value == "host") RoomRole.Host else RoomRole.Guest)
             }
+        }
+        val changed = _partner.value != peer
+        _partner.value = peer
+        if (changed) active.emit?.invoke(RoomEvent.PartnerPresence(peer != null))
+    }
+
+    private suspend fun migrateLegacyChat(room: DatabaseReference, meta: DataSnapshot) {
+        if (meta.child("chatMigrated").value == true) return
+        val legacy = room.child("messages").orderByChild("type").equalTo("CHAT").limitToLast(50).get().awaitResult()
+        val updates = mutableMapOf<String, Any?>()
+        for (child in legacy.children) {
+            val message = decodeMessage(child.value) ?: continue
+            updates["chat/${child.key}"] = message.toMap()
+        }
+        updates["meta/chatMigrated"] = true
+        room.updateChildren(updates).awaitResult()
+    }
+
+    private suspend fun pruneChat(active: Session) {
+        // Keep a bounded history without ever replacing the chat list in the UI.
+        runCatching {
+            val recent = active.room.child("chat").orderByKey().limitToLast(CHAT_HISTORY_LIMIT + 1).get().awaitResult()
+            if (recent.childrenCount <= CHAT_HISTORY_LIMIT) return@runCatching
+            val boundary = recent.children.drop(1).first().key!!
+            val old = active.room.child("chat").orderByKey().endBefore(boundary).limitToFirst(50).get().awaitResult()
+            active.room.child("chat").updateChildren(old.children.associate { it.key!! to null }).awaitResult()
         }
     }
 
-    private fun startPresence(code: String) {
-        presenceJob?.cancel()
-        presenceJob = scope.launch {
-            while (isActive && !closed) {
-                val body = buildJsonObject {
-                    put("name", nameProvider().take(40))
-                    put("role", if (role == RoomRole.Host) "host" else "guest")
-                    put("ts", System.currentTimeMillis())
-                }.toString()
-                request("PUT", "/rooms/$code/presence/$clientId.json", body)
-                delay(PRESENCE_INTERVAL_MS)
-            }
-        }
-    }
+    private fun readState(snapshot: DataSnapshot): SavedRoomState? = runCatching {
+        val map = snapshot.value ?: return null
+        json.decodeFromJsonElement(SavedRoomState.serializer(), map.toJsonElement())
+    }.getOrNull()?.takeIf { it.url.startsWith("https://", true) || it.url.startsWith("http://", true) }
 
-    /** Blocking server-sent-events reader; call from a background thread. */
-    private suspend fun streamMessages(code: String, onEvent: (RoomEvent) -> Unit) {
-        val base = baseUrl ?: return
-        val url = URL("$base/rooms/$code/messages.json")
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            setRequestProperty("accept", "text/event-stream")
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = 0
-            useCaches = false
-        }
-        try {
-            connection.connect()
-            if (connection.responseCode !in 200..299) {
-                onEvent(RoomEvent.Failed("Relay returned ${connection.responseCode}"))
-                return
-            }
-            val reader: BufferedReader = connection.inputStream.bufferedReader()
-            var data = StringBuilder()
-            while (currentCoroutineContext().isActive) {
-                val line = reader.readLine() ?: break
-                if (!currentCoroutineContext().isActive) return
-                when {
-                    line.isEmpty() -> {
-                        handleEventPayload(data.toString(), onEvent)
-                        data = StringBuilder()
-                    }
-                    line.startsWith(":") -> Unit
-                    line.startsWith("data:") -> data.append(line.substring(5).trim())
-                    else -> Unit
-                }
-            }
-            handleEventPayload(data.toString(), onEvent)
-        } finally {
-            connection.disconnect()
-        }
-    }
+    private fun decodeMessage(value: Any?): SyncMessage? = runCatching {
+        json.decodeFromJsonElement(SyncMessage.serializer(), value.toJsonElement())
+    }.getOrNull()
 
-    private fun handleEventPayload(raw: String, onEvent: (RoomEvent) -> Unit) {
-        val payload = raw.trim()
-        if (payload.isEmpty() || payload == "null") return
-        val root = try {
-            json.parseToJsonElement(payload).jsonObject
-        } catch (e: Exception) {
-            return
-        }
-        val path = root["path"]
-        if (path !is JsonPrimitive) return
-        val pathText = path.contentOrNull ?: return
-        // Firebase sends this snapshot on join and reconnect. Only chat may
-        // be replayed. Old controls and presence belong to the last session.
-        if (pathText == "/" || pathText.endsWith("/messages")) {
-            onEvent(RoomEvent.ChatHistory(json.recentChats(root["data"] as? JsonObject)))
-            return
-        }
-        val value = root["data"] ?: return
-        if (value !is JsonObject) return
-
-        val node = value.jsonObject
-        if (node["from"] != null && node["type"] != null) {
-            emitMessage(node, onEvent)
-            return
-        }
-        // A live update may contain a batch of pushes.
-        for (child in node.values) {
-            if (child is JsonObject && child.jsonObject["from"] != null) {
-                emitMessage(child.jsonObject, onEvent)
-            }
-        }
-    }
-
-    private fun emitMessage(node: JsonObject, onEvent: (RoomEvent) -> Unit) {
-        val message = try {
-            json.decodeFromJsonElement(SyncMessage.serializer(), node)
-        } catch (e: Exception) {
-            return
-        }
-        if (message.from == clientId) return
-        if (message.type == MessageType.BYE) {
-            _partner.value = null
-            onEvent(RoomEvent.PartnerPresence(false))
-            return
-        }
-        val partnerRole = if (role == RoomRole.Host) RoomRole.Guest else RoomRole.Host
-        _partner.value = PartnerInfo(
-            id = message.from,
-            name = message.payload.name ?: _partner.value?.name ?: "Partner",
-            role = partnerRole,
-        )
-        onEvent(RoomEvent.PartnerPresence(true))
-        onEvent(RoomEvent.Message(message))
-    }
-
-    /** Returns the response body on 2xx, or null on any failure. */
-    private fun request(method: String, path: String, body: String?): String? {
-        val base = baseUrl ?: return null
-        val connection = (URL("$base$path").openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            useCaches = false
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("content-type", "application/json")
-            }
-        }
-        try {
-            if (body != null) {
-                connection.outputStream.use { stream -> stream.write(body.toByteArray(Charsets.UTF_8)) }
-            }
-            if (connection.responseCode !in 200..299) return null
-            return connection.inputStream.bufferedReader().use { reader -> reader.readText() }
-        } catch (e: Exception) {
-            Log.w(TAG, "$method $path failed: ${e.message}")
-            return null
-        } finally {
-            connection.disconnect()
-        }
-    }
+    private fun SyncMessage.toMap(): Map<String, Any?> =
+        json.encodeToJsonElement(SyncMessage.serializer(), this).jsonObject.mapValues { it.value.toFirebaseValue() }
 
     private companion object {
         const val TAG = "CinesyncRelay"
-        const val CONNECT_TIMEOUT_MS = 10_000
-        const val READ_TIMEOUT_MS = 10_000
-        const val PRESENCE_INTERVAL_MS = 5_000L
-        const val RETRY_DELAY_MS = 2_000L
+        const val SIGNAL_SLOTS = 32
+        const val SIGNAL_TTL_MS = 6_000L
     }
 }
 
-/** Firebase push keys order messages across phones with different uptimes. */
-internal fun Json.recentChats(snapshot: JsonObject?): List<SyncMessage> {
-    if (snapshot == null) return emptyList()
-    return snapshot.entries.asSequence()
-        .filter { (_, node) -> node is JsonObject && node["type"] == JsonPrimitive("CHAT") }
-        .sortedByDescending { it.key }
-        .mapNotNull { (_, node) ->
-            runCatching { decodeFromJsonElement(SyncMessage.serializer(), node) }.getOrNull()
-        }
-        .filterNot { it.payload.text.isNullOrBlank() }
-        .take(50)
-        .toList()
-        .asReversed()
+private suspend fun DatabaseReference.transact(update: (MutableData) -> Boolean): DataSnapshot? =
+    suspendCancellableCoroutine { continuation ->
+        runTransaction(object : Transaction.Handler {
+            override fun doTransaction(currentData: MutableData): Transaction.Result =
+                if (update(currentData)) Transaction.success(currentData) else Transaction.abort()
+            override fun onComplete(error: DatabaseError?, committed: Boolean, currentData: DataSnapshot?) {
+                if (!continuation.isActive) return
+                if (error != null) continuation.resumeWithException(error.toException())
+                else continuation.resume(if (committed) currentData else null)
+            }
+        }, false)
+    }
+
+private fun Any?.toJsonElement(): kotlinx.serialization.json.JsonElement = when (this) {
+    null -> kotlinx.serialization.json.JsonNull
+    is Map<*, *> -> JsonObject(entries.associate { it.key.toString() to it.value.toJsonElement() })
+    is Boolean -> JsonPrimitive(this)
+    is Number -> JsonPrimitive(this)
+    else -> JsonPrimitive(toString())
 }
+
+private fun kotlinx.serialization.json.JsonElement.toFirebaseValue(): Any? = when (this) {
+    kotlinx.serialization.json.JsonNull -> null
+    is JsonObject -> mapValues { it.value.toFirebaseValue() }
+    is JsonPrimitive -> if (isString) content else content.toBooleanStrictOrNull()
+        ?: content.toLongOrNull() ?: content.toDoubleOrNull()
+    else -> null
+}
+
+/** Legacy export reader, kept for migration tools and their regression test. */
+internal fun Json.recentChats(snapshot: JsonObject?): List<SyncMessage> = snapshot?.entries.orEmpty().asSequence()
+    .filter { (_, value) -> value is JsonObject && value["type"] == JsonPrimitive("CHAT") }
+    .sortedByDescending { it.key }
+    .mapNotNull { (_, value) -> runCatching { decodeFromJsonElement(SyncMessage.serializer(), value) }.getOrNull() }
+    .filterNot { it.payload.text.isNullOrBlank() }.take(50).toList().asReversed()

@@ -7,6 +7,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.liton.cinesync.data.AdBlockMode
 import com.liton.cinesync.data.SettingsRepository
 import com.liton.cinesync.sync.PlayerCommand
@@ -75,6 +78,17 @@ fun CinesyncApp() {
     }
 
     val uiState by engine.state.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(engine, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) engine.checkpoint()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            engine.leave()
+        }
+    }
 
     val adBlockMode by remember { settings.adBlockMode }
         .collectAsStateWithLifecycle(initialValue = AdBlockMode.OFF)
@@ -130,6 +144,7 @@ fun CinesyncApp() {
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
         playerWebView.exitSiteFullscreen()
         engine.leave()
+        playerWebView.loadBlank()
         playerWebView.setSiteVolumeMax(false)
         playerWebView.setCinemaMode(false)
         localContentUrl = null
@@ -259,6 +274,7 @@ fun CinesyncApp() {
                     chatDraft = chatDraft,
                     onChatDraftChange = { chatDraft = it },
                     onSendChat = engine::sendChat,
+                    onRetryChat = engine::retryChat,
                 )
             }
         }

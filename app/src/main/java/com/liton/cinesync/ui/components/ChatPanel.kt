@@ -2,6 +2,7 @@ package com.liton.cinesync.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.liton.cinesync.sync.ChatMessage
+import com.liton.cinesync.sync.ChatDelivery
 import com.liton.cinesync.ui.theme.*
 
 @Composable
@@ -40,6 +42,7 @@ fun ChatPanel(
     partnerPresent: Boolean = false,
     shape: Shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     onClose: (() -> Unit)? = null,
+    onRetry: (String) -> Unit = {},
 ) {
     val list = rememberLazyListState()
     val last = messages.lastOrNull()
@@ -84,7 +87,7 @@ fun ChatPanel(
                     itemsIndexed(messages.asReversed(), key = { _, message -> message.id }) { index, message ->
                         val previous = messages.getOrNull(messages.lastIndex - index - 1)
                         val newGroup = previous?.id?.substringBefore(':') != message.id.substringBefore(':')
-                        MessageBubble(message, newGroup)
+                        MessageBubble(message, newGroup, onRetry)
                     }
                 }
             }
@@ -131,7 +134,7 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, onSend: (St
 }
 
 @Composable
-private fun MessageBubble(message: ChatMessage, newGroup: Boolean) {
+private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (String) -> Unit) {
     val mine = message.mine
     Column(
         Modifier.fillMaxWidth().padding(start = if (mine) 40.dp else 0.dp, end = if (mine) 0.dp else 40.dp),
@@ -150,6 +153,25 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean) {
             Text(
                 message.text, Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                 style = CineType.Body, color = if (mine) Ink else TextPrimary,
+            )
+        }
+        if (mine) {
+            Text(
+                when (message.delivery) {
+                    ChatDelivery.SENDING -> "Sending…"
+                    ChatDelivery.SENT -> "Sent ✓"
+                    ChatDelivery.DELIVERED -> "Delivered ✓✓"
+                    ChatDelivery.FAILED -> "Failed · Tap to retry"
+                },
+                modifier = Modifier.padding(top = 3.dp, bottom = 3.dp)
+                    .clickable(enabled = message.delivery == ChatDelivery.FAILED) { onRetry(message.id) }
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                style = CineType.Caption,
+                color = when (message.delivery) {
+                    ChatDelivery.DELIVERED -> Mint
+                    ChatDelivery.FAILED -> Coral
+                    else -> TextSecondary
+                },
             )
         }
     }

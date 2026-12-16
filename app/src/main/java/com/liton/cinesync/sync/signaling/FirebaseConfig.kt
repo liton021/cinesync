@@ -7,7 +7,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 
 /**
  * Reads the Firebase connection details from `assets/firebase-config.json`.
@@ -36,6 +35,8 @@ internal object FirebaseConfig {
         val databaseUrl: String?,
         val apiKey: String?,
         val githubToken: String?,
+        val applicationId: String? = null,
+        val anonymousAuth: Boolean = false,
     )
 
     private var cached: Config? = null
@@ -59,6 +60,8 @@ internal object FirebaseConfig {
                             databaseUrl = databaseUrl,
                             apiKey = apiKey,
                             githubToken = root["githubToken"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() },
+                            applicationId = root["applicationId"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() },
+                            anonymousAuth = root["anonymousAuth"]?.jsonPrimitive?.content == "true",
                         )
                     } else {
                         null
@@ -95,7 +98,7 @@ internal object FirebaseConfig {
             "https://$project-default-rtdb.europe-west1.firebasedatabase.app",
         )
         for (candidate in candidates) {
-            if (exists(candidate, config.apiKey)) {
+            if (exists(candidate)) {
                 resolvedDatabaseUrl = candidate
                 Log.i(TAG, "using Realtime Database at $candidate")
                 return candidate
@@ -106,10 +109,9 @@ internal object FirebaseConfig {
     }
 
     /** A 404 means the instance does not exist; 401/403 means it does but is locked. */
-    private fun exists(base: String, apiKey: String?): Boolean {
-        val suffix = apiKey?.let { "?auth=${URLEncoder.encode(it, "UTF-8")}" } ?: ""
+    private fun exists(base: String): Boolean {
         val connection = try {
-            (URL("$base/.json$suffix").openConnection() as HttpURLConnection).apply {
+            (URL("$base/.json?shallow=true").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 4_000
                 readTimeout = 4_000

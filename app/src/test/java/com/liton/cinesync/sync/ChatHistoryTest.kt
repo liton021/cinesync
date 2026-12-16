@@ -30,6 +30,7 @@ class ChatHistoryTest {
         override suspend fun send(message: SyncMessage) {
             if (message.type == MessageType.CHAT) chats += message
         }
+        override suspend fun sendChat(message: SyncMessage): Boolean { send(message); return true }
     }
 
     private fun chat(from: String, id: String, text: String) = SyncMessage(

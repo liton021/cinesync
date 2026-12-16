@@ -11,16 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 
-/**
- * v0.1.0 transport: single-device loopback.
- *
- * It opens/closes a room and keeps the SyncEngine and UI fully exercisable, but
- * it does NOT carry messages to another phone. Cross-device sync needs a relay
- * the two devices can both reach; that lands in v0.2.0 (see docs/ROADMAP.md).
- *
- * Deliberately not faked: no synthetic "partner connected" state, so the UI tells
- * the truth about being alone in the room.
- */
+/** Single-device fallback; never claims that a chat reached a server or partner. */
 class LocalRoomTransport : RoomTransport {
 
     private val _status = MutableStateFlow(ConnectionStatus.DISCONNECTED)
@@ -40,8 +31,10 @@ class LocalRoomTransport : RoomTransport {
     }
 
     override suspend fun send(message: SyncMessage) {
-        // No peer in v0.1.0. Local playback still works; nothing to transmit.
+        // A relay is not configured in this build.
     }
+
+    override suspend fun sendChat(message: SyncMessage): Boolean = false
 
     override fun events(): Flow<RoomEvent> = emptyFlow()
 

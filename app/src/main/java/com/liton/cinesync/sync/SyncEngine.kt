@@ -1,6 +1,8 @@
 package com.liton.cinesync.sync
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +14,8 @@ import com.liton.cinesync.sync.signaling.RoomEvent
 import com.liton.cinesync.sync.signaling.RoomRole
 import com.liton.cinesync.sync.signaling.RoomTransport
 import com.liton.cinesync.sync.signaling.ConnectionStatus
+import com.liton.cinesync.sync.signaling.SavedRoomState
+import kotlinx.serialization.Serializable
 import java.util.UUID
 import kotlin.math.abs
 
@@ -38,7 +42,16 @@ data class SyncUiState(
     val contentUrl: String? = null,
 )
 
-data class ChatMessage(val id: String, val text: String, val mine: Boolean, val senderName: String? = null)
+@Serializable
+enum class ChatDelivery { SENDING, SENT, DELIVERED, FAILED }
+
+data class ChatMessage(
+    val id: String,
+    val text: String,
+    val mine: Boolean,
+    val senderName: String? = null,
+    val delivery: ChatDelivery = ChatDelivery.SENT,
+)
 
 /**
  * The playback coordinator. Both room participants have full control.
@@ -79,8 +92,44 @@ class SyncEngine(
     private var eventJob: Job? = null
     private var driftJob: Job? = null
     private var messageJob: Job? = null
+    private var saveJob: Job? = null
+    private val chatJobs = mutableMapOf<String, Job>()
+    private val chatWires = mutableMapOf<String, SyncMessage>()
+    private var lastSaved: SavedRoomState? = null
+    private var awaitingLiveState = false
+    private var pendingPlayback: PendingPlayback? = null
+
+    private data class PendingPlayback(
+        val positionMs: Long, val playing: Boolean, val rate: Float,
+        val atMs: Long, var lastAttemptMs: Long? = null,
+    ) {
+        fun position(now: Long): Long = positionMs + if (playing) ((now - atMs).coerceAtLeast(0L) * rate).toLong() else 0L
+    }
 
     fun setPlayerState(playerState: PlayerState) {
+        // A seek sent while the page is loading can be lost. Keep the desired
+        // position until media metadata exists and the WebView confirms it.
+        val pending = pendingPlayback
+        if (pending != null) {
+            val time = now()
+            val target = pending.position(time).coerceIn(0L, playerState.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
+            if (playerState.hooked && (playerState.durationMs > 0L || target == 0L)) {
+                if (abs(playerState.positionMs - target) <= 1_000L && playerState.paused == !pending.playing) {
+                    pendingPlayback = null
+                } else if (pending.lastAttemptMs?.let { time - it >= 1_000L } != false) {
+                    pending.lastAttemptMs = time
+                    player.send(PlayerCommand.SeekTo(target, pending.playing))
+                    if (pending.rate != 1f) player.send(PlayerCommand.SetRate(pending.rate))
+                }
+            }
+            if (pendingPlayback != null) {
+                playerSampleAtMs = time
+                _state.value = _state.value.copy(localPlayer = playerState.copy(
+                    positionMs = target, paused = !pending.playing, rate = pending.rate,
+                ))
+                return
+            }
+        }
         // A temporary local hold keeps the room's playing intent. Pressing
         // Pause during the hold must cancel the eventual automatic resume.
         val state = _state.value
@@ -128,26 +177,52 @@ class SyncEngine(
         return result
     }
 
-    private fun startRoom(code: String, role: RoomRole) {
-        // A fresh room starts with no shared page: anything loaded in a
-        // previous room was left behind when that room was left.
+    private suspend fun startRoom(code: String, requestedRole: RoomRole) {
         resetPlayback()
+        clock.reset()
         receivedHistory = false
         seenIds.clear()
+        chatWires.clear()
+        val role = transport.roomRole ?: requestedRole
+        val peer = transport.partner.value
         _state.value = SyncUiState(
             roomCode = code,
             roomRole = role,
             isConnected = true,
             connectionStatus = ConnectionStatus.CONNECTED,
+            partnerPresent = peer != null,
+            partnerName = peer?.name,
         )
+        transport.loadRoomState()?.let { saved ->
+            if (saved.url.startsWith("https://", true) || saved.url.startsWith("http://", true)) {
+                applyContentUrl(saved.url, fromPartner = false)
+                // Time in an empty room never advances. An existing participant's
+                // live reply replaces this paused restore, even for the creator.
+                pendingPlayback = PendingPlayback(saved.positionMs.coerceAtLeast(0L), false,
+                    saved.rate.coerceIn(0.25f, 3f), now())
+                _state.value = _state.value.copy(localPlayer = PlayerState(
+                    positionMs = saved.positionMs.coerceAtLeast(0L), durationMs = saved.durationMs.coerceAtLeast(0L),
+                    rate = saved.rate.coerceIn(0.25f, 3f),
+                ))
+                awaitingLiveState = peer != null
+            }
+        }
         eventJob?.cancel()
-        eventJob = scope.launch {
+        eventJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             transport.events().collect { event -> handleEvent(event) }
         }
         scope.launch {
-            send(MessageType.HELLO, Payload(name = displayName, role = if (role == RoomRole.Host) "host" else "guest"))
+            sendHello()
+            if (peer != null) send(MessageType.STATE_REQ)
         }
         startHeartbeat()
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            while (isActive) {
+                delay(SyncConstants.STATE_SAVE_INTERVAL_MS)
+                checkpoint()
+            }
+        }
         // Room time is the host's uptime. Only the guest converts clocks and
         // follows the host's periodic positions. Either phone can send controls.
         if (role == RoomRole.Guest) {
@@ -163,6 +238,7 @@ class SyncEngine(
             return
         }
         applyContentUrl(cleaned, fromPartner = false)
+        persistPlayback(force = true)
         scope.launch { send(MessageType.URL, Payload(url = cleaned)) }
     }
 
@@ -189,11 +265,15 @@ class SyncEngine(
         clearPartnerWait()
         lastLocalControlAt = null
         lastPositionAtMs = null
+        lastRoomPositionMs = 0L
         playerSampleAtMs = null
         pausedByPage = false
         lastPlaying = false
         lastRate = 1f
         pendingNudge = false
+        pendingPlayback = null
+        awaitingLiveState = false
+        lastSaved = null
         drift.reset()
     }
 
@@ -226,6 +306,8 @@ class SyncEngine(
     // A second tap or a heartbeat can arrive before the WebView reports the
     // first command. Use the requested position and pause state immediately.
     private fun recordControl(positionMs: Long, playing: Boolean, local: Boolean) {
+        pendingPlayback = null
+        awaitingLiveState = false
         clearPartnerWait()
         val time = now()
         pausedByPage = false
@@ -242,48 +324,76 @@ class SyncEngine(
     fun onLocalPlay(positionMs: Long) {
         recordControl(positionMs, playing = true, local = true)
         player.send(PlayerCommand.Play)
+        persistPlayback(force = true)
         scope.launch { send(MessageType.PLAY, Payload(pos = positionMs, rate = _state.value.localPlayer.rate)) }
     }
 
     fun onLocalPause(positionMs: Long) {
         recordControl(positionMs, playing = false, local = true)
         player.send(PlayerCommand.Pause)
+        persistPlayback(force = true)
         scope.launch { send(MessageType.PAUSE, Payload(pos = positionMs)) }
     }
 
     fun onLocalSeek(positionMs: Long, resume: Boolean) {
         recordControl(positionMs, resume, local = true)
         player.send(PlayerCommand.SeekTo(positionMs, resume))
+        persistPlayback(force = true)
         scope.launch { send(MessageType.SEEK, Payload(pos = positionMs, playing = resume)) }
     }
 
     fun onLocalRate(rate: Float, positionMs: Long) {
         val safeRate = rate.coerceIn(0.25f, 3f)
         lastRate = safeRate
+        _state.value = _state.value.copy(localPlayer = _state.value.localPlayer.copy(rate = safeRate))
         player.send(PlayerCommand.SetRate(safeRate))
+        persistPlayback(force = true)
         scope.launch { send(MessageType.RATE, Payload(pos = positionMs, rate = safeRate)) }
     }
 
     fun sendChat(text: String) {
         val safe = text.trim().take(500)
-        if (safe.isEmpty()) return
+        if (safe.isEmpty() || _state.value.roomCode == null) return
         val message = newMessage(MessageType.CHAT, Payload(text = safe, name = displayName), SyncMessage.newId("chat"))
-        appendChat(message)
-        scope.launch { transport.send(message) }
+        appendChat(message, ChatDelivery.SENDING)
+        deliverChat(message)
     }
 
-    private fun SyncMessage.toChat(): ChatMessage? {
+    fun retryChat(messageId: String) {
+        val line = _state.value.chatMessages.firstOrNull { it.id == messageId } ?: return
+        if (!line.mine || line.delivery != ChatDelivery.FAILED) return
+        chatWires[messageId]?.let { deliverChat(it) }
+    }
+
+    private fun deliverChat(message: SyncMessage) {
+        val id = "${message.from}:${message.id}"
+        if (chatJobs[id]?.isActive == true) return
+        val room = _state.value.roomCode
+        updateChatStatus(id, ChatDelivery.SENDING)
+        chatJobs[id] = scope.launch {
+            val result = try { transport.sendChat(message) } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) { false }
+            if (_state.value.roomCode == room) {
+                updateChatStatus(id, if (result) ChatDelivery.SENT else ChatDelivery.FAILED)
+            }
+        }
+    }
+
+    private fun SyncMessage.toChat(delivery: ChatDelivery = ChatDelivery.SENT): ChatMessage? {
         if (type != MessageType.CHAT) return null
         val text = payload.text?.trim()?.take(500).orEmpty()
         if (text.isEmpty()) return null
         return ChatMessage(
             id = "$from:$id", text = text, mine = from == participantId,
             senderName = payload.name?.trim()?.take(40)?.takeIf { it.isNotBlank() },
+            delivery = delivery,
         )
     }
 
-    private fun appendChat(message: SyncMessage) {
-        val line = message.toChat() ?: return
+    private fun appendChat(message: SyncMessage, delivery: ChatDelivery = ChatDelivery.SENT) {
+        val line = message.toChat(delivery) ?: return
+        chatWires[line.id] = message
         val current = _state.value
         if (current.chatMessages.none { it.id == line.id }) {
             _state.value = current.copy(
@@ -293,12 +403,24 @@ class SyncEngine(
         }
     }
 
+    private fun updateChatStatus(id: String, delivery: ChatDelivery) {
+        _state.value = _state.value.copy(chatMessages = _state.value.chatMessages.map { line ->
+            if (line.id != id || line.delivery == ChatDelivery.DELIVERED ||
+                (line.delivery == ChatDelivery.SENT && delivery in setOf(ChatDelivery.SENDING, ChatDelivery.FAILED))) line
+            else line.copy(delivery = delivery)
+        })
+    }
+
     fun markChatRead() {
         _state.value = _state.value.copy(unreadChatCount = 0)
     }
 
-    private fun restoreChat(messages: List<SyncMessage>) {
-        val history = messages.mapNotNull { it.toChat() }
+    private fun restoreChat(messages: List<SyncMessage>, delivery: Map<String, ChatDelivery>) {
+        val history = messages.mapNotNull { message ->
+            val id = "${message.from}:${message.id}"
+            chatWires[id] = message
+            message.toChat(delivery[id] ?: ChatDelivery.SENT)
+        }
         val current = _state.value.chatMessages
         // A local send may precede the initial snapshot. On reconnect, only
         // append missed messages and keep the earlier conversation in place.
@@ -310,6 +432,7 @@ class SyncEngine(
             chatMessages = combined, unreadChatCount = _state.value.unreadChatCount + missed,
         )
         receivedHistory = true
+        history.forEach { updateChatStatus(it.id, it.delivery) }
     }
 
     fun setManualMode(enabled: Boolean) {
@@ -337,16 +460,35 @@ class SyncEngine(
     }
 
     fun leave() {
-        scope.launch { send(MessageType.BYE) }
+        checkpoint()
         heartbeatJob?.cancel()
         clockJob?.cancel()
         eventJob?.cancel()
         driftJob?.cancel()
         messageJob?.cancel()
+        saveJob?.cancel()
+        chatJobs.values.forEach { it.cancel() }
+        chatJobs.clear()
         transport.close()
         clock.reset()
         resetPlayback()
         _state.value = SyncUiState()
+    }
+
+    /** Also called when the app goes into the background. */
+    fun checkpoint() = persistPlayback(force = false)
+
+    private fun persistPlayback(force: Boolean) {
+        val state = _state.value
+        val url = state.contentUrl ?: return
+        if (state.roomCode == null || awaitingLiveState || pendingPlayback != null) return
+        if (!force && (state.roomRole == RoomRole.Guest && state.partnerPresent ||
+                !state.localPlayer.hooked || state.waitingForPartner || pausedByPage)) return
+        val p = state.localPlayer
+        val snapshot = SavedRoomState(url, sampledPosition(p, now()), p.durationMs, p.paused, lastRate)
+        if (snapshot == lastSaved) return
+        lastSaved = snapshot
+        transport.saveRoomState(snapshot)
     }
 
     private fun startHeartbeat() {
@@ -447,13 +589,14 @@ class SyncEngine(
 
     private suspend fun sendState() {
         val state = _state.value
+        if (awaitingLiveState) return
         val url = state.contentUrl ?: return
         val local = state.localPlayer
         send(
             MessageType.STATE,
             Payload(
                 url = url,
-                pos = sampledPosition(local, now()).takeIf {
+                pos = pendingPlayback?.position(now()) ?: sampledPosition(local, now()).takeIf {
                     local.hooked && !local.stalled && !state.waitingForPartner && !pausedByPage
                 },
                 playing = !local.paused,
@@ -465,19 +608,36 @@ class SyncEngine(
 
     private fun CoroutineScope.handleEvent(event: RoomEvent) {
         when (event) {
-            is RoomEvent.ChatHistory -> restoreChat(event.messages)
+            is RoomEvent.ChatHistory -> restoreChat(event.messages, event.delivery)
+            is RoomEvent.ChatStatus -> updateChatStatus(event.messageId, event.delivery)
             is RoomEvent.Message -> handleMessage(event.message)
             is RoomEvent.PartnerPresence -> {
                 if (!event.present) clearPartnerWait(resume = true)
-                _state.value = _state.value.copy(partnerPresent = event.present)
+                _state.value = _state.value.copy(
+                    partnerPresent = event.present, partnerName = transport.partner.value?.name ?: _state.value.partnerName,
+                )
+                if (event.present) launch {
+                    sendHello()
+                    if (awaitingLiveState || _state.value.contentUrl == null) send(MessageType.STATE_REQ) else sendState()
+                }
             }
-            is RoomEvent.Status -> _state.value = _state.value.copy(
-                connectionStatus = event.status,
-                isConnected = event.status == ConnectionStatus.CONNECTED,
-            )
+            is RoomEvent.Status -> {
+                val wasConnected = _state.value.isConnected
+                _state.value = _state.value.copy(
+                    connectionStatus = event.status, isConnected = event.status == ConnectionStatus.CONNECTED,
+                )
+                if (event.status == ConnectionStatus.CONNECTED && !wasConnected) launch {
+                    sendHello()
+                    send(MessageType.STATE_REQ)
+                }
+            }
             is RoomEvent.Failed -> _state.value = _state.value.copy(toast = event.reason)
         }
     }
+
+    private suspend fun sendHello() = send(MessageType.HELLO, Payload(
+        name = displayName, role = if (_state.value.roomRole == RoomRole.Host) "host" else "guest",
+    ))
 
     // A relay POST can take longer than the next button press. Launch replies
     // as children of the room collector so it can keep applying controls.
@@ -491,7 +651,7 @@ class SyncEngine(
                 _state.value = _state.value.copy(partnerName = p.name ?: "Partner", partnerPresent = true)
                 // A new arrival has no playback position to send back yet.
                 launch {
-                    if (_state.value.contentUrl == null) send(MessageType.STATE_REQ) else sendState()
+                    if (_state.value.contentUrl == null || awaitingLiveState) send(MessageType.STATE_REQ) else sendState()
                 }
             }
             MessageType.BYE -> {
@@ -502,6 +662,7 @@ class SyncEngine(
                 val url = p.url?.take(4096) ?: return
                 if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
                     applyContentUrl(url, fromPartner = true)
+                    persistPlayback(force = true)
                 }
             }
             MessageType.PLAY, MessageType.PAUSE, MessageType.SEEK, MessageType.RATE -> {
@@ -527,11 +688,12 @@ class SyncEngine(
                     }
                     else -> player.send(PlayerCommand.SeekTo(target, playing))
                 }
+                if (!_state.value.localPlayer.hooked) pendingPlayback = PendingPlayback(target, playing, lastRate, now())
             }
             MessageType.HEARTBEAT, MessageType.BUFFERING -> handlePlayerReport(msg)
             MessageType.STATE_REQ -> launch { sendState() }
             MessageType.STATE -> {
-                if (_state.value.roomRole == RoomRole.Host && _state.value.contentUrl != null) return
+                if (_state.value.roomRole == RoomRole.Host && _state.value.contentUrl != null && !awaitingLiveState) return
                 // A phone joining later may have no page loaded yet; adopt the
                 // room's link before seeking, so both phones end up on one video.
                 val remoteUrl = p.url?.take(4096)
@@ -548,7 +710,9 @@ class SyncEngine(
                 val playing = p.playing == true
                 val target = pos + if (playing) receivedAt - sentAt else 0L
                 recordControl(target, playing, local = false)
+                lastRate = p.rate?.coerceIn(0.25f, 3f) ?: 1f
                 player.send(PlayerCommand.SeekTo(target, playing))
+                if (!_state.value.localPlayer.hooked) pendingPlayback = PendingPlayback(target, playing, lastRate, now())
             }
             MessageType.CLOCK_REQ -> {
                 val t1 = now()

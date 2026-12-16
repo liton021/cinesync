@@ -16,6 +16,8 @@ import com.liton.cinesync.R
 import com.liton.cinesync.data.AdBlockMode
 import com.liton.cinesync.data.RoomHistoryEntry
 import com.liton.cinesync.sync.ChatMessage
+import com.liton.cinesync.sync.ChatDelivery
+import com.liton.cinesync.ui.components.ChatPanel
 import com.liton.cinesync.sync.MessageType
 import com.liton.cinesync.sync.PlayerCommand
 import com.liton.cinesync.sync.PlayerHost
@@ -211,6 +213,31 @@ class PhoneLayoutTest {
         compose.waitUntil(10_000) { config.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
         control("Watch in landscape").assertIsDisplayed()
         compose.runOnIdle { check(!leftRoom && paused && position == seeks.single()) }
+    }
+
+    @Test fun chatShowsDeliveryChangesAndRetriesAFailedBubbleInPlace() {
+        var delivery by mutableStateOf(ChatDelivery.SENDING)
+        var retried = ""
+        compose.setContent {
+            CinesyncTheme {
+                ChatPanel(
+                    messages = listOf(ChatMessage("me:1", "Keep this message", true, delivery = delivery)),
+                    draft = "", onDraftChange = {}, onSend = {},
+                    onRetry = { retried = it; delivery = ChatDelivery.SENDING },
+                )
+            }
+        }
+        compose.onNodeWithText("Sending…").assertIsDisplayed()
+        compose.runOnIdle { delivery = ChatDelivery.SENT }
+        compose.onNodeWithText("Sent ✓").assertIsDisplayed()
+        compose.runOnIdle { delivery = ChatDelivery.DELIVERED }
+        compose.onNodeWithText("Delivered ✓✓").assertIsDisplayed()
+        compose.runOnIdle { delivery = ChatDelivery.FAILED }
+        compose.onNodeWithText("Failed · Tap to retry").performClick()
+        compose.runOnIdle { assertEquals("me:1", retried) }
+        compose.onNodeWithText("Keep this message").assertIsDisplayed()
+        compose.onNodeWithText("Sending…").assertIsDisplayed()
+        capture("chat-delivery")
     }
 
     private class Relay : RoomTransport by LocalRoomTransport() {
