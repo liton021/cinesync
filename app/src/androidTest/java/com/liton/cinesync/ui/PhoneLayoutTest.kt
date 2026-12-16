@@ -159,7 +159,8 @@ class PhoneLayoutTest {
             }
         }
         val video = compose.onNodeWithTag("room-video").getUnclippedBoundsInRoot()
-        check(kotlin.math.abs(video.width.value / video.height.value - 16f / 9f) < .02f)
+        val aspect = (video.right - video.left).value / (video.bottom - video.top).value
+        check(kotlin.math.abs(aspect - 16f / 9f) < .02f)
         check(video.top.value < 1f) { "A toolbar is taking space above the video: $video" }
         for (label in listOf("Play", "Video position", "Open browser", "Share room code", "Watch in landscape")) {
             val bounds = compose.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()

@@ -6,8 +6,8 @@ package com.liton.cinesync.ui
  *
  * The room ships two shapes:
  *
- *  - **Single pane** — taller than wide: a 16:9 video, the controller row, then
- *    the chat underneath.
+ *  - **Single pane** — taller than wide: a 16:9 video with overlay controls,
+ *    then chat filling the space underneath.
  *  - **Two pane** — wider than tall: a full-height video with overlay controls,
  *    and chat as a side rail.
  *
