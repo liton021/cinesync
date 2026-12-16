@@ -248,7 +248,7 @@ class PhoneLayoutTest {
         back()
         // Back while the dialog is showing cancels, just like Stay.
         compose.onNodeWithText("Leave this room?").assertIsDisplayed()
-        androidx.test.espresso.Espresso.pressBack()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.waitUntil(3_000) {
             compose.onAllNodesWithText("Leave this room?").fetchSemanticsNodes().isEmpty()
         }
