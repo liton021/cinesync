@@ -107,7 +107,7 @@ jobs:
 
   phone:
     if: inputs.phone || inputs.firebase
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       CINESYNC_FIREBASE_SMOKE: ${{ inputs.firebase }}
@@ -128,6 +128,8 @@ jobs:
           # ATD disables hardware rendering and produces black screenshots.
           # Use a rendered image to review the real Compose/WebView layout.
           target: google_apis
+          # Pin the renderer instead of taking emulator changes mid-release.
+          emulator-build: '12234392'
           arch: x86_64
           profile: pixel_4
           ram-size: 4096M
@@ -152,6 +154,7 @@ jobs:
             phone-crash.txt
             phone-crash-attempt1.txt
             phone-player.txt
+            phone-logcat.txt
             phone-relay.txt
             phone-firebase-results.txt
           if-no-files-found: warn

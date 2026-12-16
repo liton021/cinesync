@@ -248,9 +248,7 @@ class PhoneLayoutTest {
         back()
         // Back while the dialog is showing cancels, just like Stay.
         compose.onNodeWithText("Leave this room?").assertIsDisplayed()
-        InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(
-            android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
-        )
+        androidx.test.espresso.Espresso.pressBack()
         compose.waitUntil(3_000) {
             compose.onAllNodesWithText("Leave this room?").fetchSemanticsNodes().isEmpty()
         }
@@ -497,8 +495,11 @@ class PhoneLayoutTest {
         rotate(false)
         assertEquals(viewport, js("[innerWidth,innerHeight]"))
         assertAdvancing(4.5)
+        // Player time is real; the engine's coroutine delays use Compose's
+        // test clock. Wait for the actual heartbeat condition on that clock.
+        compose.mainClock.advanceTimeUntil(6_000) { hostRelay.heartbeats >= 2 }
         compose.runOnIdle {
-            check(hostRelay.heartbeats >= 2)
+            check(hostRelay.heartbeats >= 2) { "No heartbeats after rotation" }
             check(guestCommands.none { it is PlayerCommand.PauseAt || it is PlayerCommand.SeekTo && !it.resumePlaying })
         }
         showPlaybackControls()
