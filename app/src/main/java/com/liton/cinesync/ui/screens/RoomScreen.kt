@@ -189,16 +189,18 @@ fun RoomScreen(
         )
     }
 
+    fun requestLeave() {
+        focus.clearFocus()
+        confirmLeave = true
+    }
+
     // Leave the innermost layer first, and confirm before ending the room.
     BackHandler {
         when {
             siteFullscreen -> webView.exitSiteFullscreen()
             fullscreen && chatOpen -> chatOpen = false
             fullscreen -> toggleOrientation()
-            else -> {
-                focus.clearFocus()
-                confirmLeave = true
-            }
+            else -> requestLeave()
         }
     }
 
@@ -282,6 +284,7 @@ fun RoomScreen(
                                 onShare = { keepVisible(); shareCode() },
                                 onCopy = { keepVisible(); copyCode() },
                                 onOpenBrowser = { keepVisible(); onOpenBrowser() },
+                                onLeaveRoom = { keepVisible(); requestLeave() },
                                 unreadChatCount = unreadChatCount,
                                 onToggleChat = { keepVisible(); chatOpen = !chatOpen },
                             )
@@ -313,13 +316,12 @@ fun RoomScreen(
     if (confirmLeave) {
         AlertDialog(
             onDismissRequest = { confirmLeave = false },
-            title = { Text("Leave this room?") },
-            text = { Text("You can return using the same room code.") },
+            title = { Text("Do you want to leave?") },
             confirmButton = {
-                TextButton(onClick = { confirmLeave = false; onBack() }) { Text("Leave room") }
+                TextButton(onClick = { confirmLeave = false; onBack() }) { Text("Yes") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLeave = false }) { Text("Stay") }
+                TextButton(onClick = { confirmLeave = false }) { Text("No") }
             },
         )
     }
@@ -338,6 +340,7 @@ private fun RoomHeader(
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onOpenBrowser: () -> Unit,
+    onLeaveRoom: () -> Unit,
     onToggleChat: () -> Unit = {},
     unreadChatCount: Int = 0,
 ) {
@@ -399,6 +402,13 @@ private fun RoomHeader(
                 contentDescription = "Open browser",
                 tint = TextPrimary,
             )
+        }
+        TextButton(
+            onClick = onLeaveRoom,
+            modifier = Modifier.heightIn(min = 48.dp),
+            colors = ButtonDefaults.textButtonColors(contentColor = TextPrimary),
+        ) {
+            Text("Leave", style = CineType.Label)
         }
     }
 }

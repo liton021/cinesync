@@ -30,8 +30,9 @@ Built for exactly two people at a distance — not a social platform.
 - Controls fade after **three seconds** of inactivity. Back 10s, play/pause,
   forward 10s, a draggable timeline and the landscape toggle all stay inside
   the picture. Holding a control or scrubbing keeps them visible.
-- Android **Back** asks before leaving the room. Choose **Stay** to keep
-  watching, or **Leave room** to return home. There is no room back arrow.
+- Tap **Leave** in the video header to open **Do you want to leave?** Choose
+  **Yes** to return home or **No** to keep watching with your chat and draft.
+  Android **Back** opens the same confirmation before leaving the room.
 - **Room chat** keeps your messages on the right and shows sender names on
   incoming messages from updated clients. Chat fills the space below the video;
   rejoining restores up to 200 messages.

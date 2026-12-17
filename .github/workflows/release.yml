@@ -134,7 +134,7 @@ jobs:
             - More room for chat: the room header and playback controls now sit over the 16:9 video, leaving the rest of the portrait screen for messages.
             - Controls fade after three seconds of inactivity. Tap the picture to show them; holding a control or dragging the timeline keeps them visible.
             - Drag the portrait timeline to preview a position, then release to seek once for both phones.
-            - Android Back asks before leaving a room. Stay keeps your conversation and draft; fullscreen Back still closes chat or returns to portrait first.
+            - Tap Leave in the video header for a simple "Do you want to leave?" confirmation. Yes leaves the room; No keeps your conversation and draft. Android Back also confirms before leaving.
             - Keeps saved room videos and positions, reliable chat delivery receipts, and separate landscape chat with uninterrupted playback.
 
             ### Download

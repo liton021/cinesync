@@ -25,11 +25,11 @@ right opens Settings.
 
 The header sits over the video and shows the room code and presence. Tap the
 code to copy it. The share icon opens the Android share sheet. The globe opens
-the video browser. There is no in-app back arrow in the room. Android Back
-asks **Leave this room?** with **Stay** and **Leave room**. Only confirming
-leaves the room and releases the orientation lock. Stay, Back or tapping
-outside the dialog keeps the conversation and draft. The screen stays awake
-while the room is open.
+the video browser. Tap **Leave** in the header to open **Do you want to leave?**
+with **Yes** and **No** buttons, in portrait or landscape. Android Back opens
+the same confirmation before leaving the room. **Yes** leaves the room and
+releases the orientation lock. **No**, Back or tapping outside the dialog
+keeps the conversation and draft. The screen stays awake while the room is open.
 
 ### Video and controls
 

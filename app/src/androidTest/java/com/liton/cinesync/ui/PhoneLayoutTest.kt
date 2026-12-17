@@ -185,6 +185,8 @@ class PhoneLayoutTest {
             val bounds = compose.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
             check(bounds.top >= video.top && bounds.bottom <= video.bottom) { "$label is outside the video: $bounds" }
         }
+        val leave = compose.onNodeWithText("Leave").getUnclippedBoundsInRoot()
+        check(leave.top >= video.top && leave.bottom <= video.bottom) { "Leave is outside the video: $leave" }
         val chatTop = compose.onNodeWithText("Room chat").getUnclippedBoundsInRoot().top.value
         check(chatTop - video.bottom.value < 32f) { "Controls are taking space above chat" }
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
@@ -194,6 +196,7 @@ class PhoneLayoutTest {
         compose.mainClock.advanceTimeBy(3_300)
         compose.onNodeWithContentDescription("Play").assertDoesNotExist()
         compose.onNodeWithContentDescription("Open browser").assertDoesNotExist()
+        compose.onNodeWithText("Leave").assertDoesNotExist()
         compose.onNodeWithText("Room chat").assertIsDisplayed()
         capture("portrait-chat")
         compose.onNodeWithContentDescription("Video surface").performClick()
@@ -218,7 +221,7 @@ class PhoneLayoutTest {
         compose.onNodeWithContentDescription("Play").assertDoesNotExist()
     }
 
-    @Test fun systemBackRequiresConfirmationAndStayKeepsTheRoomAndDraft() {
+    @Test fun leaveButtonAndSystemBackRequireYesAndNoConfirmation() {
         var leaves = 0
         compose.setContent {
             val context = LocalContext.current
@@ -237,25 +240,27 @@ class PhoneLayoutTest {
             }
         }
         fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        back()
-        compose.onNodeWithText("Leave this room?").assertIsDisplayed()
+        compose.onNodeWithText("Leave").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Do you want to leave?").assertIsDisplayed()
+        compose.onNodeWithText("Yes").assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, leaves) }
         capture("leave-room")
-        compose.onNodeWithText("Stay").performClick()
-        compose.onNodeWithText("Leave this room?").assertDoesNotExist()
+        compose.onNodeWithText("No").performClick()
+        compose.onNodeWithText("Do you want to leave?").assertDoesNotExist()
         compose.onNodeWithText("Keep this conversation").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).assertTextContains("Unsent message")
-        back()
-        // Back while the dialog is showing cancels, just like Stay.
-        compose.onNodeWithText("Leave this room?").assertIsDisplayed()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        compose.waitUntil(3_000) {
-            compose.onAllNodesWithText("Leave this room?").fetchSemanticsNodes().isEmpty()
-        }
-        compose.onNodeWithText("Leave this room?").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, leaves) }
         back()
-        compose.onNodeWithText("Leave room").performClick()
+        // Back while the dialog is showing cancels, just like No.
+        compose.onNodeWithText("Do you want to leave?").assertIsDisplayed()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(3_000) {
+            compose.onAllNodesWithText("Do you want to leave?").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("Do you want to leave?").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, leaves) }
+        compose.onNodeWithText("Leave").performClick()
+        compose.onNodeWithText("Yes").performClick()
         compose.runOnIdle { assertEquals(1, leaves) }
     }
 
@@ -303,6 +308,11 @@ class PhoneLayoutTest {
         compose.waitUntil(10_000) { config.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
         compose.onNodeWithText("Room chat").assertDoesNotExist()
         control("Play").assertIsDisplayed()
+        compose.onNodeWithText("Leave").performClick()
+        compose.onNodeWithText("Do you want to leave?").assertIsDisplayed()
+        compose.onNodeWithText("No").performClick()
+        control("Leave landscape").assertIsDisplayed()
+        compose.runOnIdle { check(!leftRoom) }
         control("Forward 10 seconds").performClick()
         compose.onNodeWithText("13:51").assertIsDisplayed()
         control("Back 10 seconds").performClick()
