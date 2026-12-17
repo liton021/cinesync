@@ -56,6 +56,24 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
+      - name: Prepare stable preview signing
+        if: github.event_name == 'pull_request' || inputs.preview
+        env:
+          CINESYNC_KEYSTORE_BASE64: ${{ secrets.CINESYNC_KEYSTORE_BASE64 }}
+          CINESYNC_STORE_PASSWORD: ${{ secrets.CINESYNC_STORE_PASSWORD }}
+          CINESYNC_KEY_ALIAS: ${{ secrets.CINESYNC_KEY_ALIAS }}
+          CINESYNC_KEY_PASSWORD: ${{ secrets.CINESYNC_KEY_PASSWORD }}
+        run: |
+          if [ -n "$CINESYNC_KEYSTORE_BASE64" ]; then
+            KEYSTORE_PATH="$RUNNER_TEMP/cinesync-preview.jks"
+            printf '%s' "$CINESYNC_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
+            echo "CINESYNC_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "CINESYNC_STORE_PASSWORD=$CINESYNC_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "CINESYNC_KEY_ALIAS=$CINESYNC_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "CINESYNC_KEY_PASSWORD=$CINESYNC_KEY_PASSWORD" >> "$GITHUB_ENV"
+          fi
+
       - name: Assemble optimized per-ABI preview APKs
         id: preview
         if: github.event_name == 'pull_request' || inputs.preview
@@ -65,13 +83,17 @@ jobs:
         if: steps.preview.outcome == 'success'
         run: |
           tools="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/34.0.0"
+          mkdir -p preview
           for abi in arm64-v8a armeabi-v7a x86_64; do
             apk="app/build/outputs/apk/preview/app-$abi-preview.apk"
-            "$tools/apksigner" verify "$apk"
+            "$tools/apksigner" verify --print-certs "$apk"
             actual=$(unzip -Z1 "$apk" | awk -F/ '/^lib\// {print $2}' | sort -u)
             test "$actual" = "$abi"
             stat --format='%n %s bytes' "$apk"
+            cp "$apk" "preview/cinesync-preview-$abi.apk"
           done
+          cd preview
+          sha256sum *.apk > SHA256SUMS.txt
 
       - name: Dump unit test results on failure
         if: failure()
@@ -85,7 +107,7 @@ jobs:
         if: steps.preview.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          path: app/build/outputs/apk/preview/app-arm64-v8a-preview.apk
+          path: preview/cinesync-preview-arm64-v8a.apk
           archive: false
           if-no-files-found: error
 
@@ -93,7 +115,7 @@ jobs:
         if: steps.preview.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          path: app/build/outputs/apk/preview/app-armeabi-v7a-preview.apk
+          path: preview/cinesync-preview-armeabi-v7a.apk
           archive: false
           if-no-files-found: error
 
@@ -101,7 +123,15 @@ jobs:
         if: steps.preview.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          path: app/build/outputs/apk/preview/app-x86_64-preview.apk
+          path: preview/cinesync-preview-x86_64.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload preview checksums
+        if: steps.preview.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: preview/SHA256SUMS.txt
           archive: false
           if-no-files-found: error
 

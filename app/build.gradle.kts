@@ -20,8 +20,8 @@ android {
         applicationId = "com.liton.cinesync"
         minSdk = 26
         targetSdk = 34
-        versionCode = 26
-        versionName = "0.5.5"
+        versionCode = 27
+        versionName = "0.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -77,8 +77,8 @@ android {
             // Use release shrinking while keeping test installs separate.
             initWith(getByName("release"))
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-preview"
-            signingConfig = signingConfigs.getByName("debug")
+            versionNameSuffix = "-preview.${providers.environmentVariable("GITHUB_RUN_NUMBER").orElse("1").get()}"
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
             matchingFallbacks += "release"
         }
     }

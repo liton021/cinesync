@@ -3,6 +3,7 @@ package com.liton.cinesync.sync.signaling
 import com.liton.cinesync.sync.PlayerState
 import com.liton.cinesync.sync.ChatDelivery
 import com.liton.cinesync.sync.SyncMessage
+import com.liton.cinesync.sync.QueueItem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
@@ -25,7 +26,10 @@ sealed interface RoomEvent {
     data class ChatHistory(
         val messages: List<SyncMessage>,
         val delivery: Map<String, ChatDelivery> = emptyMap(),
+        val reactions: Map<String, Map<String, String>> = emptyMap(),
+        val initialSnapshot: Boolean = false,
     ) : RoomEvent
+    data class Queue(val items: List<QueueItem>) : RoomEvent
     data class ChatStatus(val messageId: String, val delivery: ChatDelivery) : RoomEvent
     data class PartnerPresence(val present: Boolean) : RoomEvent
     data class Status(val status: ConnectionStatus, val detail: String? = null) : RoomEvent
@@ -49,6 +53,11 @@ interface RoomTransport {
         send(message)
         return true
     }
+
+    suspend fun markChatsSeen(ids: Set<String>) {}
+    suspend fun reactToChat(id: String, emoji: String?): Boolean = false
+    suspend fun addToQueue(item: QueueItem): Boolean = false
+    suspend fun removeFromQueue(id: String): Boolean = false
 
     /** Last saved playback state for the room, if any. */
     suspend fun loadRoomState(): SavedRoomState? = null

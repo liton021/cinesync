@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -26,6 +27,10 @@ data class RoomHistoryEntry(
     val wasHost: Boolean,
 )
 
+enum class ChatWidth(val label: String, val fraction: Float, val minimum: Int, val maximum: Int) {
+    NARROW("Narrow", .28f, 230, 320), NORMAL("Normal", .36f, 260, 380), WIDE("Wide", .44f, 300, 460),
+}
+
 class SettingsRepository internal constructor(private val store: DataStore<Preferences>) {
     constructor(context: Context) : this(context.settingsStore)
 
@@ -34,6 +39,8 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
         val PARTICIPANT_ID = stringPreferencesKey("participant_id")
         val ROOM_HISTORY = stringPreferencesKey("room_history")
         val AD_BLOCK = stringPreferencesKey("ad_block_mode")
+        val CHAT_WIDTH = stringPreferencesKey("chat_width")
+        val NOTIFICATIONS = booleanPreferencesKey("chat_notifications")
 
         const val MAX_HISTORY = 3
 
@@ -59,6 +66,13 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
 
     val adBlockMode: Flow<AdBlockMode> =
         store.data.map { prefs -> AdBlockMode.fromId(prefs[AD_BLOCK]) }
+    val chatWidth: Flow<ChatWidth> = store.data.map { prefs ->
+        ChatWidth.entries.firstOrNull { it.name == prefs[CHAT_WIDTH] } ?: ChatWidth.NORMAL
+    }
+    val chatNotifications: Flow<Boolean> = store.data.map { it[NOTIFICATIONS] ?: true }
+
+    suspend fun setChatWidth(width: ChatWidth) { store.edit { it[CHAT_WIDTH] = width.name } }
+    suspend fun setChatNotifications(enabled: Boolean) { store.edit { it[NOTIFICATIONS] = enabled } }
 
     suspend fun setDisplayName(name: String) {
         store.edit {

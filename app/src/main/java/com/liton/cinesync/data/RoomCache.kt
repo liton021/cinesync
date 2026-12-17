@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.liton.cinesync.sync.ChatDelivery
 import com.liton.cinesync.sync.SyncMessage
+import com.liton.cinesync.sync.advanceTo
 import com.liton.cinesync.sync.signaling.SavedRoomState
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
@@ -22,6 +23,7 @@ data class StoredChat(
     val delivery: ChatDelivery = ChatDelivery.SENT,
     val remoteKey: String,
     val createdAtMs: Long,
+    val reactions: Map<String, String> = emptyMap(),
 ) {
     val id: String get() = "${message.from}:${message.id}"
 }
@@ -48,10 +50,7 @@ internal class PreferencesRoomCache(private val store: DataStore<Preferences>) :
             for (incoming in messages) {
                 val previous = combined[incoming.id]
                 // A late write callback or stale snapshot cannot remove a delivery receipt.
-                combined[incoming.id] = if (previous?.delivery == ChatDelivery.DELIVERED ||
-                    previous?.delivery == ChatDelivery.SENT && incoming.delivery in setOf(ChatDelivery.SENDING, ChatDelivery.FAILED)) {
-                    incoming.copy(delivery = previous.delivery)
-                } else incoming
+                combined[incoming.id] = incoming.copy(delivery = previous?.delivery?.advanceTo(incoming.delivery) ?: incoming.delivery)
             }
             val ordered = combined.values.sortedBy { it.remoteKey }
             val keep = ordered.takeLast(CHAT_HISTORY_LIMIT).mapTo(hashSetOf()) { it.id }

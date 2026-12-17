@@ -1,8 +1,23 @@
 package com.liton.cinesync
 
 import android.os.Bundle
+import android.os.Build
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.graphics.drawable.Icon
+import android.util.Rational
+import android.Manifest
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
@@ -12,6 +27,16 @@ import com.liton.cinesync.ui.theme.CinesyncTheme
 import com.liton.cinesync.ui.theme.Ink
 
 class MainActivity : ComponentActivity() {
+    var roomPip by mutableStateOf(false)
+        private set
+    var openRoomRequest by mutableStateOf(0)
+        private set
+    var pipSourceBounds: Rect? = null
+    private var pipEligible = false
+    private var pipPaused = true
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val pipSupported: Boolean get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
@@ -24,5 +49,53 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    fun requestRoomNotifications(explicit: Boolean = false) {
+        if (Build.VERSION.SDK_INT < 33 || RoomService.notificationsAllowed(this)) return
+        val prefs = getSharedPreferences("notification-permission", MODE_PRIVATE)
+        if (!explicit && prefs.getBoolean("asked", false)) return
+        prefs.edit().putBoolean("asked", true).apply()
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    fun configureRoomPip(eligible: Boolean, paused: Boolean) {
+        pipEligible = eligible && pipSupported
+        pipPaused = paused
+        if (!pipSupported) return
+        val toggle = PendingIntent.getBroadcast(this, 30,
+            Intent(this, RoomPlaybackReceiver::class.java).setAction(RoomPlaybackReceiver.ACTION_TOGGLE),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val label = if (paused) "Play" else "Pause"
+        val action = RemoteAction(Icon.createWithResource(this,
+            if (paused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause), label, label, toggle)
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).setActions(listOf(action))
+        pipSourceBounds?.takeUnless { it.isEmpty }?.let { builder.setSourceRectHint(it) }
+        if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(pipEligible && !paused).setSeamlessResizeEnabled(true)
+        runCatching { setPictureInPictureParams(builder.build()) }
+    }
+
+    fun enterRoomPip() {
+        if (!pipEligible) return
+        runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+            .onFailure { RoomSession.current?.engine?.showMessage("Picture-in-Picture is unavailable. Check Android's app settings.") }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < 31 && pipEligible && !pipPaused) enterRoomPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        roomPip = isInPictureInPictureMode
+    }
+
+    override fun onResume() { super.onResume(); RoomSession.current?.setVisible(true) }
+    override fun onPause() { RoomSession.current?.setVisible(false); super.onPause() }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == "com.liton.cinesync.OPEN_ROOM") openRoomRequest++
     }
 }

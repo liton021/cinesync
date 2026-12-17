@@ -2,194 +2,132 @@ package com.liton.cinesync.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Build
-import android.util.Log
 import androidx.core.content.FileProvider
 import com.liton.cinesync.BuildConfig
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-/**
- * In-app updates from the project's public GitHub releases. The release page
- * redirect is used instead of the GitHub API, so checking for updates is not
- * subject to the unauthenticated API rate limit and never asks for a token.
- */
 object UpdateChecker {
+    val currentChannel = if (BuildConfig.APPLICATION_ID.endsWith(".preview")) UpdateChannel.PREVIEW else UpdateChannel.STABLE
+    private const val RELEASE_SIGNER = "4661323246a693fcaca0d470e32dbf8a2c874322fcc67c06454eb48486c0f0be"
 
-    private const val TAG = "CineSyncUpdate"
-    private const val REPO = "liton021/cinesync"
-    private const val RELEASES = "https://github.com/$REPO/releases"
-    private const val LATEST = "$RELEASES/latest"
-    private const val USER_AGENT = "CineSync-Android"
-    private val SUPPORTED_ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64")
-
-    data class Update(
-        val version: String,
-        val notes: String,
-        val assetName: String,
-        val assetUrl: String,
-        val assetSize: Long,
-    )
-
-    /** Null result means "already up to date". */
-    suspend fun check(): Result<Update?> = withContext(Dispatchers.IO) {
-        val version = try {
-            latestVersion()
-        } catch (e: Exception) {
-            return@withContext Result.failure(IllegalStateException("Could not reach GitHub: ${e.message}"))
-        } ?: return@withContext Result.failure(
-            IllegalStateException("Could not find the latest public GitHub release")
-        )
-        if (!isNewer(version, BuildConfig.VERSION_NAME)) return@withContext Result.success(null)
-        val asset = pickAsset()
-            ?: return@withContext Result.failure(IllegalStateException("This release has no APK for this phone"))
-        Result.success(
-            Update(
-                version = version,
-                notes = "",
-                assetName = asset,
-                assetUrl = "$RELEASES/download/v$version/$asset",
-                assetSize = 0L,
-            )
-        )
-    }
-
-    /** Downloads the APK for this phone into the cache and returns the file. */
-    suspend fun download(
-        context: Context,
-        update: Update,
-        onProgress: (Float) -> Unit,
-    ): Result<File> = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val target = File(dir, "cinesync-${update.version}.apk")
-
+    suspend fun check(channel: UpdateChannel = currentChannel): Result<AppUpdate?> = withContext(Dispatchers.IO) {
         try {
-            val location = redirectTarget(update.assetUrl)
-                ?: return@withContext Result.failure(IllegalStateException("Download link was refused"))
-            val connection = (URL(location).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("user-agent", USER_AGENT)
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                instanceFollowRedirects = true
-            }
-            try {
-                if (connection.responseCode != 200) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Download failed (${connection.responseCode})")
-                    )
-                }
-                val total = if (update.assetSize > 0) update.assetSize else connection.contentLengthLong
-                var copied = 0L
-                connection.inputStream.use { input ->
-                    target.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var read = input.read(buffer)
-                        while (read != -1) {
-                            output.write(buffer, 0, read)
-                            copied += read
-                            if (total > 0) onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
-                            read = input.read(buffer)
-                        }
-                    }
-                }
-                Result.success(target)
-            } finally {
-                connection.disconnect()
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "download failed: ${e.message}")
-            Result.failure(IllegalStateException("Download failed: ${e.message}"))
+            val abi = Build.SUPPORTED_ABIS.firstOrNull { it in setOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+                ?: error("No APK is available for this phone's processor")
+            val body = readText("https://api.github.com/repos/liton021/cinesync/releases?per_page=30")
+            Result.success(UpdateCatalog.select(body, channel, abi, BuildConfig.VERSION_NAME, BuildConfig.APPLICATION_ID))
+        } catch (error: CancellationException) { throw error } catch (error: Exception) {
+            Result.failure(IllegalStateException(error.message ?: "Could not check for updates"))
         }
     }
 
-    /** Hands the APK to the system installer; Android asks the user to confirm. */
+    suspend fun download(context: Context, update: AppUpdate, onProgress: (Float) -> Unit): Result<File> = withContext(Dispatchers.IO) {
+        val folder = File(context.cacheDir, "updates").apply { mkdirs() }
+        val target = File(folder, "${update.channel.label.lowercase()}-${update.version}.apk")
+        val partial = File(folder, "${target.name}.part")
+        try {
+            val expected = update.checksum ?: update.checksumUrl?.let { link ->
+                readText(link).lineSequence().map { it.trim().split(Regex("\\s+")) }
+                    .firstOrNull { it.size == 2 && it[1].removePrefix("*") == update.assetName }?.first()
+            } ?: error("This release has no verification checksum")
+            fetchFile(update.assetUrl, partial, update.assetSize, onProgress)
+            ensureActive()
+            UpdateCatalog.verifyChecksum(partial, expected)
+            verifyPackage(context, partial, update)
+            ensureActive()
+            if (target.exists()) target.delete()
+            check(partial.renameTo(target)) { "Could not save the verified update" }
+            Result.success(target)
+        } catch (error: CancellationException) { throw error } catch (error: Exception) {
+            Result.failure(IllegalStateException(error.message ?: "Download failed. Try again."))
+        } finally { partial.delete() }
+    }
+
+    /** Cancellation closes the socket immediately, including while a read is blocked. */
+    private suspend fun fetchFile(url: String, file: File, expectedSize: Long, progress: (Float) -> Unit): Unit =
+        suspendCancellableCoroutine { continuation ->
+            val connection = connection(url)
+            val worker = CoroutineScope(continuation.context).launch(Dispatchers.IO) {
+                try {
+                    check(connection.responseCode == 200) { "Download failed (${connection.responseCode})" }
+                    val total = expectedSize.takeIf { it > 0 } ?: connection.contentLengthLong
+                    var copied = 0L
+                    connection.inputStream.use { input -> file.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var count = input.read(buffer)
+                        while (count >= 0) {
+                            ensureActive()
+                            output.write(buffer, 0, count); copied += count
+                            progress(if (total > 0) (copied.toFloat() / total).coerceIn(0f, 1f) else -1f)
+                            count = input.read(buffer)
+                        }
+                    } }
+                    if (expectedSize > 0) check(copied == expectedSize) { "The download is incomplete. Retry." }
+                    if (continuation.isActive) continuation.resume(Unit)
+                } catch (error: Exception) {
+                    if (continuation.isActive) continuation.resumeWithException(error)
+                } finally { connection.disconnect() }
+            }
+            continuation.invokeOnCancellation { connection.disconnect(); worker.cancel() }
+        }
+
+    @Suppress("DEPRECATION")
+    private fun verifyPackage(context: Context, file: File, update: AppUpdate) {
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val archive = context.packageManager.getPackageArchiveInfo(file.absolutePath, flags) ?: error("The downloaded APK is invalid")
+        require(archive.packageName == update.channel.packageName) { "The APK is for a different app" }
+        require(archive.versionName == update.version) { "The APK version does not match this release" }
+        val signatures = certificates(archive)
+        require(RELEASE_SIGNER in signatures) { "The update's signing certificate could not be verified" }
+        if (archive.packageName == context.packageName) {
+            val installed = context.packageManager.getPackageInfo(context.packageName, flags)
+            require(certificates(installed) == signatures) {
+                "This Preview uses an older signing key. Remove only CineSync Preview once, then install the new Preview."
+            }
+            val installedCode = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
+            val newCode = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
+            require(newCode >= installedCode) { "Android cannot install an older app version over this one" }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun certificates(info: PackageInfo): Set<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
+        return signatures.orEmpty().mapTo(hashSetOf()) { signature ->
+            MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
+    }
+
     fun install(context: Context, file: File) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
+        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    private fun pickAsset(): String? {
-        for (abi in Build.SUPPORTED_ABIS) {
-            if (abi in SUPPORTED_ABIS) return "cinesync-$abi.apk"
+    private fun connection(url: String): HttpURLConnection {
+        require(url.startsWith("https://")) { "The update link is invalid" }
+        return (URL(url).openConnection() as HttpURLConnection).apply {
+            setRequestProperty("user-agent", "CineSync-Android")
+            connectTimeout = 15_000; readTimeout = 30_000; instanceFollowRedirects = true
         }
-        return null
     }
-
-    private fun isNewer(candidate: String, current: String): Boolean {
-        val a = candidate.split('.').map { it.toIntOrNull() ?: 0 }
-        val b = current.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
-        for (index in 0 until maxOf(a.size, b.size)) {
-            val left = a.getOrElse(index) { 0 }
-            val right = b.getOrElse(index) { 0 }
-            if (left != right) return left > right
-        }
-        return false
-    }
-
-    private fun latestVersion(): String? {
-        val connection = (URL(LATEST).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            setRequestProperty("accept", "text/html")
-            setRequestProperty("user-agent", USER_AGENT)
-            instanceFollowRedirects = false
-            connectTimeout = 10_000
-            readTimeout = 15_000
-        }
-        return try {
-            when (val code = connection.responseCode) {
-                in 300..399 -> {
-                    val location = connection.getHeaderField("location").orEmpty()
-                    val tag = location.substringAfterLast("/releases/tag/", "")
-                        .substringBefore('?').substringBefore('#').trim()
-                    tag.removePrefix("v").takeIf { Regex("[0-9]+(\\.[0-9]+)*").matches(it) }
-                }
-                else -> {
-                    Log.w(TAG, "latest release page answered $code")
-                    null
-                }
+    private fun readText(url: String): String {
+        val connection = connection(url)
+        try {
+            check(connection.responseCode == 200) {
+                if (connection.responseCode == 403 || connection.responseCode == 429) "GitHub is limiting update checks. Try again later."
+                else "Could not reach GitHub (${connection.responseCode}). Try again."
             }
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    /**
-     * GitHub answers an asset request with a redirect to a short-lived signed
-     * URL; that URL is fetched without extra headers.
-     */
-    private fun redirectTarget(url: String): String? {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            setRequestProperty("accept", "application/octet-stream")
-            setRequestProperty("user-agent", USER_AGENT)
-            instanceFollowRedirects = false
-            connectTimeout = 15_000
-            readTimeout = 15_000
-        }
-        return try {
-            when (val code = connection.responseCode) {
-                in 300..399 -> connection.getHeaderField("location") ?: url
-                200 -> url
-                else -> {
-                    Log.w(TAG, "asset request answered $code")
-                    null
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "asset request failed: ${e.message}")
-            null
-        } finally {
-            connection.disconnect()
-        }
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } finally { connection.disconnect() }
     }
 }

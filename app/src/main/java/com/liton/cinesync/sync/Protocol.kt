@@ -69,6 +69,7 @@ enum class MessageType {
     @SerialName("HELLO") HELLO,
     @SerialName("BYE") BYE,
     @SerialName("CHAT") CHAT,
+    @SerialName("TYPING") TYPING,
     @SerialName("CLOCK_REQ") CLOCK_REQ,
     @SerialName("CLOCK_REP") CLOCK_REP,
 
@@ -112,4 +113,8 @@ data class Payload(
     val hooks: Int? = null,
     val duration: Long? = null,
     val reason: String? = null,
+    val active: Boolean? = null,
+    val replyTo: String? = null,
+    val replyText: String? = null,
+    val replyName: String? = null,
 )

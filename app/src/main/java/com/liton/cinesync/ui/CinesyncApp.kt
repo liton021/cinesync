@@ -4,293 +4,116 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.liton.cinesync.MainActivity
+import com.liton.cinesync.RoomSession
 import com.liton.cinesync.data.AdBlockMode
+import com.liton.cinesync.data.ChatWidth
 import com.liton.cinesync.data.SettingsRepository
-import com.liton.cinesync.sync.PlayerCommand
-import com.liton.cinesync.sync.PlayerState
-import com.liton.cinesync.sync.SyncEngine
-import com.liton.cinesync.sync.signaling.FirebaseConfig
-import com.liton.cinesync.sync.signaling.FirebaseRoomTransport
-import com.liton.cinesync.sync.signaling.RoomTransport
-import com.liton.cinesync.ui.screens.BrowserScreen
-import com.liton.cinesync.ui.screens.HomeScreen
-import com.liton.cinesync.ui.screens.NameSetupScreen
-import com.liton.cinesync.ui.screens.RoomScreen
-import com.liton.cinesync.ui.screens.SettingsScreen
-import com.liton.cinesync.web.AgentEventListener
-import com.liton.cinesync.web.AdBlockController
-import com.liton.cinesync.web.PlayerWebView
-import kotlinx.coroutines.delay
+import com.liton.cinesync.ui.screens.*
 import kotlinx.coroutines.launch
 
 private enum class Screen { HOME, SETTINGS, ROOM, BROWSER }
-private const val WAITING_FOR_PLAYER = "Waiting for a video player on this page…"
-private const val PLAYER_NOT_EXPOSED =
-    "This page does not expose a video player to Cinesync. Use the site's own fullscreen button."
 
 @Composable
 fun CinesyncApp() {
     val context = LocalContext.current
-    val appContext = context.applicationContext
     val activity = context as? Activity
+    val main = activity as? MainActivity
     val scope = rememberCoroutineScope()
-    val settings = remember { SettingsRepository(appContext) }
-
-    val profile = remember { settings.profile }
-        .collectAsStateWithLifecycle(initialValue = null).value ?: return
-    val history by remember { settings.roomHistory }
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-
-    // Keep the player WebView mounted in the Room across Browser navigation.
-    // Browser uses its own view so choosing a page never detaches the active player.
-    val playerWebView = remember {
-        PlayerWebView(context).apply { loadBlank() }
-    }
-    val browserWebView = remember {
-        PlayerWebView(appContext).apply { loadBlank() }
-    }
-
-    val displayName = profile.name.ifBlank { "Movie fan" }
-
-    // The Firebase relay is used only when assets/firebase-config.json exists.
-    // Without it the app keeps the honest single-device behaviour.
-    val relayConfigured = remember { FirebaseConfig.isConfigured(appContext) }
-
-    val engine = remember(profile, relayConfigured) {
-        val transport: RoomTransport = if (relayConfigured) {
-            FirebaseRoomTransport(appContext, profile.participantId, { displayName })
-        } else {
-            LocalRoomTransport()
-        }
-        SyncEngine(
-            player = playerWebView,
-            transport = transport,
-            scope = scope,
-            participantId = profile.participantId,
-            displayName = displayName,
-        )
-    }
-
+    val settings = remember { SettingsRepository(context.applicationContext) }
+    val profile = remember { settings.profile }.collectAsStateWithLifecycle(initialValue = null).value ?: return
+    val history by remember { settings.roomHistory }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val adBlockMode by remember { settings.adBlockMode }.collectAsStateWithLifecycle(initialValue = AdBlockMode.OFF)
+    val chatWidth by remember { settings.chatWidth }.collectAsStateWithLifecycle(initialValue = ChatWidth.NORMAL)
+    val notifications by remember { settings.chatNotifications }.collectAsStateWithLifecycle(initialValue = true)
+    val session = remember(profile.participantId) { RoomSession.get(context.applicationContext, profile) }
+    val engine = session.engine
+    val player = session.player
     val uiState by engine.state.collectAsStateWithLifecycle()
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(engine, lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) engine.checkpoint()
+    var screen by remember { mutableStateOf(if (engine.state.value.roomCode == null) Screen.HOME else Screen.ROOM) }
+    var orientationLock by remember { mutableStateOf<Int?>(null) }
+    val inPip = main?.roomPip == true
+
+    LaunchedEffect(main?.openRoomRequest) {
+        if (engine.state.value.roomCode != null) screen = Screen.ROOM
+    }
+    LaunchedEffect(screen, uiState.contentUrl) {
+        if (screen == Screen.ROOM && uiState.contentUrl != null) {
+            player.setSiteVolumeMax(true)
+            player.setCinemaMode(true)
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            engine.leave()
-        }
+        if (screen != Screen.ROOM) engine.setTyping(false)
     }
-
-    val adBlockMode by remember { settings.adBlockMode }
-        .collectAsStateWithLifecycle(initialValue = AdBlockMode.OFF)
-
-
-    // Built-in filtering is per WebView; DNS-backed modes re-point every WebView
-    // in the process at the loopback DoH proxy (see AdBlockController).
-    LaunchedEffect(adBlockMode) {
-        playerWebView.setBuiltInBlocking(adBlockMode.filtersBuiltIn)
-        browserWebView.setBuiltInBlocking(adBlockMode.filtersBuiltIn)
-        AdBlockController.apply(adBlockMode)
+    LaunchedEffect(screen, uiState.contentUrl, uiState.localPlayer.paused) {
+        main?.configureRoomPip(screen == Screen.ROOM && uiState.contentUrl != null && uiState.localPlayer.hooked,
+            uiState.localPlayer.paused)
     }
-
-    DisposableEffect(Unit) {
-        onDispose { AdBlockController.shutdown() }
-    }
-
-    var screen by remember { mutableStateOf(Screen.HOME) }
-    // The room's zoom choice lives here so it survives a trip to the browser
-    // and is cleared when the room is left.
-    var roomOrientationLock by remember { mutableStateOf<Int?>(null) }
-    // The room's current link is owned by SyncEngine so both a local pick and
-    // one received from the partner drive the same UI state. Local writes only.
-    var localContentUrl by remember { mutableStateOf<String?>(null) }
-    val contentUrl = uiState.contentUrl ?: localContentUrl
-    // The chat draft outlives the panel, so hiding the landscape rail or
-    // visiting the browser does not discard a half-typed message.
-    var chatDraft by rememberSaveable { mutableStateOf("") }
-
-    // The in-page agent reports on media events only; when a site's own player is
-    // used nothing arrives. Polling keeps the play/pause button's state fresh.
-    LaunchedEffect(engine, screen, contentUrl) {
-        if (screen == Screen.ROOM && contentUrl != null) {
-            while (true) {
-                delay(1_500)
-                playerWebView.send(PlayerCommand.GetState)
-            }
-        }
-    }
-
-    // A link adopted from the partner gets the same treatment as a locally
-    // picked one: cinema sizing and site volume, so both phones look and
-    // sound identical without the guest touching anything.
-    LaunchedEffect(screen, contentUrl) {
-        if (screen == Screen.ROOM && contentUrl != null) {
-            playerWebView.setSiteVolumeMax(true)
-            playerWebView.setCinemaMode(true)
-        }
-    }
-
     val leaveRoom = {
-        roomOrientationLock = null
+        orientationLock = null
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
-        playerWebView.exitSiteFullscreen()
-        engine.leave()
-        playerWebView.loadBlank()
-        playerWebView.setSiteVolumeMax(false)
-        playerWebView.setCinemaMode(false)
-        localContentUrl = null
-        chatDraft = ""
+        session.leave()
         screen = Screen.HOME
     }
-
-    // The Browser and player use separate WebViews. Cancelling browser browsing
-    // returns to the existing player session without replacing its URL/state.
-    val returnToRoomFromBrowser = {
-        screen = Screen.ROOM
-    }
-
-    // RoomScreen owns Back so a room can only be left after its confirmation.
     BackHandler(enabled = screen == Screen.BROWSER || screen == Screen.SETTINGS) {
-        when (screen) {
-            Screen.BROWSER -> returnToRoomFromBrowser()
-            Screen.SETTINGS -> screen = Screen.HOME
-            Screen.ROOM -> Unit
-            Screen.HOME -> Unit
-        }
+        screen = if (screen == Screen.BROWSER) Screen.ROOM else Screen.HOME
     }
 
-    // Loading or renaming the profile replaces the engine. Keep the player
-    // reporting to the same engine that the room controls use.
-    DisposableEffect(playerWebView, engine) {
-        playerWebView.setAgentListener(object : AgentEventListener {
-            override fun onPlayerState(state: PlayerState) = engine.setPlayerState(state)
-            override fun onAgentReady(hooks: Int) = Unit
-            override fun onAgentMissing(reason: String) = engine.setManualMode(true)
-            override fun onBuffering(stalled: Boolean) = Unit
-            override fun onPlaybackBlocked(reason: String) = engine.showMessage(
-                "This site's player blocked playback. Tap the player's play button once, then use Cinesync controls."
-            )
-            override fun onCinemaStatus(enabled: Boolean, available: Boolean) {
-                if (!enabled) return
-                if (available) {
-                    engine.clearMessage(WAITING_FOR_PLAYER)
-                    engine.clearMessage(PLAYER_NOT_EXPOSED)
-                } else {
-                    engine.showMessage(WAITING_FOR_PLAYER)
-                }
-            }
-            override fun onCinemaUnavailable(reason: String) = engine.showMessage(PLAYER_NOT_EXPOSED)
-            override fun onAgentLog(level: String, message: String) = Unit
-        })
-        onDispose { playerWebView.setAgentListener(null) }
-    }
-
-    DisposableEffect(playerWebView, browserWebView) {
-        browserWebView.setAgentListener(object : AgentEventListener {
-            override fun onPlayerState(state: PlayerState) = Unit
-            override fun onAgentReady(hooks: Int) = Unit
-            override fun onAgentMissing(reason: String) = Unit
-            override fun onBuffering(stalled: Boolean) = Unit
-            override fun onPlaybackBlocked(reason: String) = Unit
-            override fun onCinemaStatus(enabled: Boolean, available: Boolean) = Unit
-            override fun onCinemaUnavailable(reason: String) = Unit
-            override fun onAgentLog(level: String, message: String) = Unit
-        })
-        onDispose {
-            browserWebView.setAgentListener(null)
-            playerWebView.destroy()
-            browserWebView.destroy()
-        }
-    }
-
-    // ── Name setup on first launch ────────────────────────────────────────
     if (profile.name.isEmpty()) {
-        NameSetupScreen(onSave = { name ->
-            scope.launch { settings.setDisplayName(name) }
-        })
+        NameSetupScreen { name -> scope.launch { settings.setDisplayName(name) } }
         return
     }
-
     when (screen) {
-        Screen.HOME -> HomeScreen(
-            displayName = profile.name,
-            history = history,
-            onOpenSettings = { screen = Screen.SETTINGS },
+        Screen.HOME -> HomeScreen(profile.name, history, onOpenSettings = { screen = Screen.SETTINGS },
             onOpenRoom = { code, asHost ->
                 val result = if (asHost) engine.createRoom(code) else engine.joinRoom(code)
                 result.onSuccess {
                     settings.recordRoom(code, wasHost = asHost)
-                    localContentUrl = null
                     screen = Screen.ROOM
+                    if (notifications) main?.requestRoomNotifications()
+                    runCatching { session.startBackgroundConnection() }.onFailure {
+                        engine.showMessage("Background connection is unavailable. Keep CineSync open to receive messages.")
+                    }
                 }
-            },
-        )
-
-        Screen.SETTINGS -> SettingsScreen(
-            displayName = profile.name,
-            adBlockMode = adBlockMode,
-            onBack = { screen = Screen.HOME },
-            onRename = { newName ->
-                scope.launch {
-                    settings.setDisplayName(newName)
-                }
-            },
-            onAdBlockModeChange = { mode ->
-                scope.launch {
-                    settings.setAdBlockMode(mode)
-                }
-            },
-        )
-
-        Screen.ROOM -> {
-            uiState.roomCode?.let { code ->
-                RoomScreen(
-                    roomCode = code,
-                    webView = playerWebView,
-                    playerState = uiState.localPlayer,
-                    hasContent = contentUrl != null,
-                    statusMessage = if (uiState.waitingForPartner) "Waiting for partner’s video" else uiState.toast,
-                    chatMessages = uiState.chatMessages,
-                    unreadChatCount = uiState.unreadChatCount,
-                    onChatRead = engine::markChatRead,
-                    partnerPresent = uiState.partnerPresent,
-                    partnerName = uiState.partnerName,
-                    relayReady = relayConfigured,
-                    orientationLock = roomOrientationLock,
-                    onOrientationLockChange = { roomOrientationLock = it },
-                    onBack = leaveRoom,
-                    onOpenBrowser = { screen = Screen.BROWSER },
-                    onTogglePlay = engine::togglePlayback,
-                    onSeekBy = engine::seekBy,
-                    onSeekTo = engine::seekTo,
-                    chatDraft = chatDraft,
-                    onChatDraftChange = { chatDraft = it },
-                    onSendChat = engine::sendChat,
-                    onRetryChat = engine::retryChat,
-                )
-            }
+                result
+            })
+        Screen.SETTINGS -> SettingsScreen(displayName = profile.name, adBlockMode = adBlockMode,
+            onBack = { screen = Screen.HOME }, onRename = { name -> scope.launch { settings.setDisplayName(name) } },
+            onAdBlockModeChange = { mode -> scope.launch { settings.setAdBlockMode(mode) } },
+            chatWidth = chatWidth, onChatWidthChange = { width -> scope.launch { settings.setChatWidth(width) } },
+            chatNotifications = notifications, onChatNotificationsChange = { enabled ->
+                scope.launch { settings.setChatNotifications(enabled) }
+                if (enabled) main?.requestRoomNotifications(explicit = true)
+            })
+        Screen.ROOM -> uiState.roomCode?.let { code ->
+            RoomScreen(roomCode = code, webView = player, playerState = uiState.localPlayer,
+                hasContent = uiState.contentUrl != null,
+                statusMessage = if (uiState.waitingForPartner) "Waiting for partner’s video" else uiState.toast,
+                chatMessages = uiState.chatMessages, partnerPresent = uiState.partnerPresent,
+                partnerName = uiState.partnerName, relayReady = session.relayConfigured,
+                orientationLock = orientationLock, onOrientationLockChange = { orientationLock = it },
+                onBack = leaveRoom, onOpenBrowser = { screen = Screen.BROWSER },
+                onTogglePlay = engine::togglePlayback, onSeekBy = engine::seekBy, onSeekTo = engine::seekTo,
+                chatDraft = session.chatDraft, onChatDraftChange = { session.chatDraft = it; engine.setTyping(it.isNotBlank()) },
+                onSendChat = { engine.sendChat(it) }, unreadChatCount = uiState.unreadChatCount,
+                onChatRead = engine::markChatRead, onRetryChat = engine::retryChat,
+                onMessagesVisible = engine::markMessagesSeen, onSendReply = { text, reply -> engine.sendChat(text, reply) },
+                onReact = engine::reactToChat, partnerTyping = uiState.partnerTyping,
+                connectionStatus = uiState.connectionStatus, networkAvailable = uiState.networkAvailable,
+                actionHint = uiState.actionHint, onSyncNow = engine::syncNow,
+                queueItems = uiState.queue, queueBusy = uiState.queueBusy,
+                onAddToQueue = engine::addToQueue, onRemoveFromQueue = engine::removeFromQueue,
+                onPlayQueued = engine::playQueuedItem, chatWidth = chatWidth,
+                onChatWidthChange = { width -> scope.launch { settings.setChatWidth(width) } },
+                canEnterPip = main?.pipSupported == true, onEnterPip = { main?.enterRoomPip() }, inPictureInPicture = inPip)
         }
-
-        Screen.BROWSER -> BrowserScreen(
-            webView = browserWebView,
-            initialUrl = contentUrl.orEmpty(),
-            onBackToRoom = returnToRoomFromBrowser,
-            onOpenInPlayer = { url ->
-                localContentUrl = url
-                playerWebView.setSiteVolumeMax(true)
-                playerWebView.setCinemaMode(true)
+        Screen.BROWSER -> BrowserScreen(session.browser, uiState.contentUrl.orEmpty(),
+            onBackToRoom = { screen = Screen.ROOM }, onOpenInPlayer = { url ->
+                player.setSiteVolumeMax(true)
+                player.setCinemaMode(true)
                 engine.loadUrl(url)
                 screen = Screen.ROOM
-            },
-        )
+            })
     }
 }

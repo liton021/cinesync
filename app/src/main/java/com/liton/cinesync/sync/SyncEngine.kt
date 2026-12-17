@@ -33,6 +33,12 @@ data class SyncUiState(
     val unreadChatCount: Int = 0,
     val manualMode: Boolean = false,
     val toast: String? = null,
+    val networkAvailable: Boolean = true,
+    val partnerTyping: Boolean = false,
+    val actionHint: String? = null,
+    val chatNotice: ChatNotice? = null,
+    val queue: List<QueueItem> = emptyList(),
+    val queueBusy: Boolean = false,
     /**
      * The page both phones are meant to be showing. Set when either this
      * device or the partner picks a link, so the UI's "no content yet"
@@ -43,7 +49,7 @@ data class SyncUiState(
 )
 
 @Serializable
-enum class ChatDelivery { SENDING, SENT, DELIVERED, FAILED }
+enum class ChatDelivery { SENDING, SENT, DELIVERED, SEEN, FAILED }
 
 data class ChatMessage(
     val id: String,
@@ -51,6 +57,9 @@ data class ChatMessage(
     val mine: Boolean,
     val senderName: String? = null,
     val delivery: ChatDelivery = ChatDelivery.SENT,
+    val reply: ChatReply? = null,
+    val reactions: Map<String, String> = emptyMap(),
+    val myReaction: String? = null,
 )
 
 /**
@@ -67,7 +76,7 @@ class SyncEngine(
     private val transport: RoomTransport,
     private val scope: CoroutineScope,
     private val participantId: String = UUID.randomUUID().toString(),
-    private val displayName: String = "Movie fan",
+    private var displayName: String = "Movie fan",
     private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) {
     private val _state = MutableStateFlow(SyncUiState())
@@ -93,6 +102,14 @@ class SyncEngine(
     private var driftJob: Job? = null
     private var messageJob: Job? = null
     private var saveJob: Job? = null
+    private var typingJob: Job? = null
+    private var partnerTypingJob: Job? = null
+    private var actionJob: Job? = null
+    private var lastTypingAt = Long.MIN_VALUE
+    private var typing = false
+    private var manualSyncRequested = false
+    private val seenMessages = hashSetOf<String>()
+    private val pendingSeen = hashSetOf<String>()
     private val chatJobs = mutableMapOf<String, Job>()
     private val chatWires = mutableMapOf<String, SyncMessage>()
     private var lastSaved: SavedRoomState? = null
@@ -179,11 +196,14 @@ class SyncEngine(
     }
 
     private suspend fun startRoom(code: String, requestedRole: RoomRole) {
+        val network = _state.value.networkAvailable
         resetPlayback()
         clock.reset()
         receivedHistory = false
         seenIds.clear()
         chatWires.clear()
+        seenMessages.clear()
+        pendingSeen.clear()
         val role = transport.roomRole ?: requestedRole
         val peer = transport.partner.value
         _state.value = SyncUiState(
@@ -193,6 +213,7 @@ class SyncEngine(
             connectionStatus = ConnectionStatus.CONNECTED,
             partnerPresent = peer != null,
             partnerName = peer?.name,
+            networkAvailable = network,
         )
         transport.loadRoomState()?.let { saved ->
             if (saved.url.startsWith("https://", true) || saved.url.startsWith("http://", true)) {
@@ -324,6 +345,7 @@ class SyncEngine(
     fun onLocalPlay(positionMs: Long) {
         recordControl(positionMs, playing = true, local = true)
         player.send(PlayerCommand.Play)
+        showAction("You played the video")
         persistPlayback(force = true)
         scope.launch { send(MessageType.PLAY, Payload(pos = positionMs, rate = _state.value.localPlayer.rate)) }
     }
@@ -331,6 +353,7 @@ class SyncEngine(
     fun onLocalPause(positionMs: Long) {
         recordControl(positionMs, playing = false, local = true)
         player.send(PlayerCommand.Pause)
+        showAction("You paused the video")
         persistPlayback(force = true)
         scope.launch { send(MessageType.PAUSE, Payload(pos = positionMs)) }
     }
@@ -338,6 +361,7 @@ class SyncEngine(
     fun onLocalSeek(positionMs: Long, resume: Boolean) {
         recordControl(positionMs, resume, local = true)
         player.send(PlayerCommand.SeekTo(positionMs, resume))
+        showAction("You moved to ${positionLabel(positionMs)}")
         persistPlayback(force = true)
         scope.launch { send(MessageType.SEEK, Payload(pos = positionMs, playing = resume)) }
     }
@@ -351,10 +375,14 @@ class SyncEngine(
         scope.launch { send(MessageType.RATE, Payload(pos = positionMs, rate = safeRate)) }
     }
 
-    fun sendChat(text: String) {
-        val safe = text.trim().take(500)
+    fun sendChat(text: String, reply: ChatReply? = null) {
+        val safe = text.trim().take(CHAT_TEXT_LIMIT)
         if (safe.isEmpty() || _state.value.roomCode == null) return
-        val message = newMessage(MessageType.CHAT, Payload(text = safe, name = displayName), SyncMessage.newId("chat"))
+        setTyping(false)
+        val quoted = reply?.let { reference -> _state.value.chatMessages.firstOrNull { it.id == reference.id } }
+        val message = newMessage(MessageType.CHAT, Payload(text = safe, name = displayName,
+            replyTo = quoted?.id, replyText = quoted?.text?.take(160),
+            replyName = quoted?.let { if (it.mine) displayName else it.senderName ?: "Partner" }?.take(40)), SyncMessage.newId("chat"))
         appendChat(message, ChatDelivery.SENDING)
         deliverChat(message)
     }
@@ -382,12 +410,15 @@ class SyncEngine(
 
     private fun SyncMessage.toChat(delivery: ChatDelivery = ChatDelivery.SENT): ChatMessage? {
         if (type != MessageType.CHAT) return null
-        val text = payload.text?.trim()?.take(500).orEmpty()
+        val text = payload.text?.trim()?.take(CHAT_TEXT_LIMIT).orEmpty()
         if (text.isEmpty()) return null
         return ChatMessage(
             id = "$from:$id", text = text, mine = from == participantId,
             senderName = payload.name?.trim()?.take(40)?.takeIf { it.isNotBlank() },
             delivery = delivery,
+            reply = payload.replyTo?.takeIf { it.length <= 200 }?.let {
+                ChatReply(it, payload.replyText.orEmpty().take(160), payload.replyName.orEmpty().take(40))
+            },
         )
     }
 
@@ -399,15 +430,14 @@ class SyncEngine(
             _state.value = current.copy(
                 chatMessages = current.chatMessages + line,
                 unreadChatCount = current.unreadChatCount + if (line.mine) 0 else 1,
+                chatNotice = if (line.mine) current.chatNotice else ChatNotice(line.id, line.senderName ?: "Partner", line.text),
             )
         }
     }
 
     private fun updateChatStatus(id: String, delivery: ChatDelivery) {
         _state.value = _state.value.copy(chatMessages = _state.value.chatMessages.map { line ->
-            if (line.id != id || line.delivery == ChatDelivery.DELIVERED ||
-                (line.delivery == ChatDelivery.SENT && delivery in setOf(ChatDelivery.SENDING, ChatDelivery.FAILED))) line
-            else line.copy(delivery = delivery)
+            if (line.id != id) line else line.copy(delivery = line.delivery.advanceTo(delivery))
         })
     }
 
@@ -415,24 +445,142 @@ class SyncEngine(
         _state.value = _state.value.copy(unreadChatCount = 0)
     }
 
-    private fun restoreChat(messages: List<SyncMessage>, delivery: Map<String, ChatDelivery>) {
+    private fun restoreChat(messages: List<SyncMessage>, delivery: Map<String, ChatDelivery>,
+        reactions: Map<String, Map<String, String>> = emptyMap(), initialSnapshot: Boolean = false) {
         val history = messages.mapNotNull { message ->
             val id = "${message.from}:${message.id}"
             chatWires[id] = message
-            message.toChat(delivery[id] ?: ChatDelivery.SENT)
+            message.toChat(delivery[id] ?: ChatDelivery.SENT)?.copy(
+                reactions = reactions[id].orEmpty(), myReaction = reactions[id]?.get(participantId))
         }
         val current = _state.value.chatMessages
         // A local send may precede the initial snapshot. On reconnect, only
         // append missed messages and keep the earlier conversation in place.
-        val combined = (if (receivedHistory) current + history else history + current).distinctBy { it.id }
+        val merged = linkedMapOf<String, ChatMessage>()
+        val order = if (receivedHistory) current + history else history + current
+        order.forEach { line ->
+            val previous = merged[line.id]
+            merged[line.id] = if (previous == null) line else line.copy(delivery = previous.delivery.advanceTo(line.delivery))
+        }
+        val combined = merged.values.toList()
         // The initial snapshot is already read. A reconnect can include new
         // replies that never arrived as live events.
-        val missed = if (receivedHistory) combined.drop(current.size).count { !it.mine } else 0
+        val incoming = if (receivedHistory && !initialSnapshot) combined.filter { line ->
+            !line.mine && current.none { it.id == line.id }
+        } else emptyList()
+        val missed = incoming.size
         _state.value = _state.value.copy(
             chatMessages = combined, unreadChatCount = _state.value.unreadChatCount + missed,
+            chatNotice = incoming.lastOrNull()?.let { ChatNotice(it.id, it.senderName ?: "Partner", it.text) }
+                ?: _state.value.chatNotice,
         )
         receivedHistory = true
         history.forEach { updateChatStatus(it.id, it.delivery) }
+    }
+
+    fun rename(name: String) { displayName = name.trim().take(40) }
+
+    fun setNetworkAvailable(available: Boolean) {
+        _state.value = _state.value.copy(networkAvailable = available)
+        if (!available) setTyping(false)
+    }
+
+    fun syncNow() {
+        val state = _state.value
+        if (!state.isConnected || !state.networkAvailable) { showMessage("Reconnect before syncing"); return }
+        if (!state.partnerPresent) { showMessage("Your partner is not in the room yet"); return }
+        if (!state.localPlayer.hooked) { showMessage("Wait for the video to load"); return }
+        manualSyncRequested = state.roomRole == RoomRole.Guest
+        scope.launch {
+            if (manualSyncRequested) send(MessageType.STATE_REQ) else sendState()
+        }
+        showAction(if (manualSyncRequested) "Syncing with partner…" else "Shared your playback position")
+    }
+
+    fun setTyping(active: Boolean) {
+        typingJob?.cancel()
+        if (_state.value.roomCode == null) return
+        val time = now()
+        if (active != typing || active && (lastTypingAt == Long.MIN_VALUE || time - lastTypingAt >= 2_000)) {
+            typing = active
+            lastTypingAt = time
+            scope.launch { send(MessageType.TYPING, Payload(active = active)) }
+        }
+        if (active) typingJob = scope.launch { delay(3_500); setTyping(false) }
+    }
+
+    fun markMessagesSeen(ids: Set<String>) {
+        if (!_state.value.isConnected || !_state.value.networkAvailable) return
+        val visible = _state.value.chatMessages.filter { !it.mine && it.id in ids && it.id !in seenMessages && it.id !in pendingSeen }
+            .mapTo(hashSetOf()) { it.id }
+        if (visible.isEmpty()) return
+        val room = _state.value.roomCode
+        pendingSeen += visible
+        scope.launch {
+            try {
+                transport.markChatsSeen(visible)
+                if (_state.value.roomCode == room) seenMessages += visible
+            } catch (error: CancellationException) { throw error } catch (_: Exception) {
+                // Retry when this viewport is reported again, including reconnect.
+            } finally { pendingSeen -= visible }
+        }
+    }
+
+    fun reactToChat(id: String, emoji: String) {
+        if (emoji !in CHAT_REACTIONS) return
+        val line = _state.value.chatMessages.firstOrNull { it.id == id } ?: return
+        val next = emoji.takeUnless { line.myReaction == emoji }
+        scope.launch {
+            if (!transport.reactToChat(id, next)) showMessage("Could not update reaction. Try again when connected.")
+        }
+    }
+
+    fun addToQueue(url: String, title: String) {
+        val cleaned = url.trim()
+        if (!validVideoUrl(cleaned)) { showMessage("Enter a valid video page link"); return }
+        queueChange {
+            transport.addToQueue(QueueItem(SyncMessage.newId("queue"), cleaned,
+                title.trim().take(120).ifBlank { java.net.URI(cleaned).host }, displayName))
+        }
+    }
+
+    fun removeFromQueue(id: String) = queueChange { transport.removeFromQueue(id) }
+
+    fun playQueuedItem(id: String) {
+        val state = _state.value
+        if (!state.isConnected || !state.networkAvailable) { showMessage("Reconnect before changing the video"); return }
+        val item = state.queue.firstOrNull { it.id == id } ?: return
+        loadUrl(item.url)
+        removeFromQueue(id)
+        showAction("Playing ${item.title}")
+    }
+
+    private fun queueChange(change: suspend () -> Boolean) {
+        val state = _state.value
+        if (state.queueBusy) return
+        if (state.roomCode == null || !state.isConnected || !state.networkAvailable) {
+            showMessage("Reconnect before changing the queue"); return
+        }
+        val room = state.roomCode
+        _state.value = state.copy(queueBusy = true)
+        scope.launch {
+            try {
+                if (!change() && _state.value.roomCode == room) showMessage("Could not update queue. Check your connection and try again.")
+            } catch (error: CancellationException) { throw error } catch (_: Exception) {
+                if (_state.value.roomCode == room) showMessage("Could not update queue. Try again.")
+            } finally { if (_state.value.roomCode == room) _state.value = _state.value.copy(queueBusy = false) }
+        }
+    }
+
+    private fun showAction(text: String) {
+        actionJob?.cancel()
+        _state.value = _state.value.copy(actionHint = text.take(160))
+        actionJob = scope.launch { delay(2_500); _state.value = _state.value.copy(actionHint = null) }
+    }
+
+    private fun positionLabel(position: Long): String {
+        val seconds = position.coerceAtLeast(0) / 1000
+        return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
     }
 
     fun setManualMode(enabled: Boolean) {
@@ -460,6 +608,7 @@ class SyncEngine(
     }
 
     fun leave() {
+        setTyping(false)
         checkpoint()
         heartbeatJob?.cancel()
         clockJob?.cancel()
@@ -467,6 +616,11 @@ class SyncEngine(
         driftJob?.cancel()
         messageJob?.cancel()
         saveJob?.cancel()
+        typingJob?.cancel()
+        partnerTypingJob?.cancel()
+        actionJob?.cancel()
+        seenMessages.clear()
+        pendingSeen.clear()
         chatJobs.values.forEach { it.cancel() }
         chatJobs.clear()
         transport.close()
@@ -608,7 +762,8 @@ class SyncEngine(
 
     private fun CoroutineScope.handleEvent(event: RoomEvent) {
         when (event) {
-            is RoomEvent.ChatHistory -> restoreChat(event.messages, event.delivery)
+            is RoomEvent.ChatHistory -> restoreChat(event.messages, event.delivery, event.reactions, event.initialSnapshot)
+            is RoomEvent.Queue -> _state.value = _state.value.copy(queue = event.items.take(QUEUE_LIMIT))
             is RoomEvent.ChatStatus -> updateChatStatus(event.messageId, event.delivery)
             is RoomEvent.Message -> handleMessage(event.message)
             is RoomEvent.PartnerPresence -> {
@@ -619,6 +774,7 @@ class SyncEngine(
                 }
                 _state.value = _state.value.copy(
                     partnerPresent = event.present, partnerName = transport.partner.value?.name ?: _state.value.partnerName,
+                    partnerTyping = event.present && _state.value.partnerTyping,
                 )
                 if (event.present) launch {
                     sendHello()
@@ -635,7 +791,7 @@ class SyncEngine(
                     send(MessageType.STATE_REQ)
                 }
             }
-            is RoomEvent.Failed -> _state.value = _state.value.copy(toast = event.reason)
+            is RoomEvent.Failed -> _state.value = _state.value.copy(toast = event.reason, connectionStatus = ConnectionStatus.ERROR, isConnected = false)
         }
     }
 
@@ -702,6 +858,13 @@ class SyncEngine(
                     else -> player.send(PlayerCommand.SeekTo(target, playing))
                 }
                 if (!_state.value.localPlayer.hooked) pendingPlayback = PendingPlayback(target, playing, lastRate, now())
+                val name = _state.value.partnerName ?: "Partner"
+                showAction(when (msg.type) {
+                    MessageType.PLAY -> "$name played the video"
+                    MessageType.PAUSE -> "$name paused the video"
+                    MessageType.SEEK -> "$name moved to ${positionLabel(target)}"
+                    else -> "$name changed playback speed"
+                })
                 persistPlayback(force = true)
             }
             MessageType.HEARTBEAT, MessageType.BUFFERING -> handlePlayerReport(msg)
@@ -727,6 +890,11 @@ class SyncEngine(
                 lastRate = p.rate?.coerceIn(0.25f, 3f) ?: 1f
                 player.send(PlayerCommand.SeekTo(target, playing))
                 if (!_state.value.localPlayer.hooked) pendingPlayback = PendingPlayback(target, playing, lastRate, now())
+                if (manualSyncRequested) {
+                    manualSyncRequested = false
+                    player.send(PlayerCommand.SetRate(lastRate))
+                    showAction("Synced with partner")
+                }
                 persistPlayback(force = true)
             }
             MessageType.CLOCK_REQ -> {
@@ -741,6 +909,14 @@ class SyncEngine(
             }
             MessageType.AGENT_MISSING -> _state.value = _state.value.copy(manualMode = true)
             MessageType.CHAT -> appendChat(msg)
+            MessageType.TYPING -> {
+                partnerTypingJob?.cancel()
+                _state.value = _state.value.copy(partnerTyping = p.active == true)
+                if (p.active == true) partnerTypingJob = launch {
+                    delay(5_000)
+                    _state.value = _state.value.copy(partnerTyping = false)
+                }
+            }
             MessageType.AGENT_READY, MessageType.SYNC_SUGGEST, MessageType.FOLLOW -> Unit
         }
     }

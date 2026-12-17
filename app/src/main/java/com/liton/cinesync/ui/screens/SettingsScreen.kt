@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,13 +33,14 @@ import androidx.compose.ui.unit.dp
 import com.liton.cinesync.BuildConfig
 import com.liton.cinesync.R
 import com.liton.cinesync.data.AdBlockMode
+import com.liton.cinesync.data.ChatWidth
+import com.liton.cinesync.RoomService
 import com.liton.cinesync.ui.components.CineAction
 import com.liton.cinesync.ui.components.FormSheet
 import com.liton.cinesync.ui.components.NameField
+import com.liton.cinesync.ui.components.UpdatesPanel
 import com.liton.cinesync.ui.theme.*
-import com.liton.cinesync.update.UpdateChecker
 import com.liton.cinesync.web.AdBlockController
-import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
@@ -47,6 +49,10 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onRename: (String) -> Unit,
     onAdBlockModeChange: (AdBlockMode) -> Unit,
+    chatWidth: ChatWidth = ChatWidth.NORMAL,
+    onChatWidthChange: (ChatWidth) -> Unit = {},
+    chatNotifications: Boolean = true,
+    onChatNotificationsChange: (Boolean) -> Unit = {},
 ) {
     var editing by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Ink), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -104,8 +110,27 @@ fun SettingsScreen(
                 else -> null
             }
             if (note != null) Text(note, Modifier.padding(start = 4.dp, top = 10.dp), style = CineType.Caption, color = TextSecondary)
+            SectionTitle(Icons.Outlined.Forum, "Room preferences")
+            Text("Landscape chat width", style = CineType.Label, color = TextPrimary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChatWidth.entries.forEach { width ->
+                    FilterChip(selected = chatWidth == width, onClick = { onChatWidthChange(width) }, label = { Text(width.label) })
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Background messages", style = CineType.Label, color = TextPrimary)
+                    Text("Notify me while a room is open. Leaving the room stops notifications.", style = CineType.Caption, color = TextSecondary)
+                }
+                Switch(checked = chatNotifications, onCheckedChange = onChatNotificationsChange)
+            }
+            val context = LocalContext.current
+            if (chatNotifications && !RoomService.notificationsAllowed(context)) TextButton(onClick = {
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+            }) { Text("Allow notifications in Android settings") }
             SectionTitle(Icons.Rounded.SystemUpdate, "Updates")
-            Updates()
+            UpdatesPanel()
         }
     }
     if (editing) {
@@ -129,68 +154,4 @@ private fun SectionTitle(icon: ImageVector, title: String) {
         Spacer(Modifier.width(8.dp))
         Text(title, style = CineType.H2, color = TextPrimary)
     }
-}
-
-@Composable
-private fun Updates() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var updateState by remember { mutableStateOf<UpdateUi>(UpdateUi.Idle) }
-    Column(Modifier.fillMaxWidth().background(InkRaised, RoundedCornerShape(20.dp)).padding(16.dp)) {
-        Text("CineSync ${BuildConfig.VERSION_NAME}", style = CineType.Label, color = TextPrimary)
-        val state = updateState
-        val text = when (state) {
-            UpdateUi.Idle, UpdateUi.Checking -> null
-            UpdateUi.UpToDate -> "You’re up to date."
-            is UpdateUi.Available -> "Version ${state.update.version} is available."
-            is UpdateUi.Downloading -> "Downloading ${(state.progress * 100).toInt()}%"
-            is UpdateUi.Ready -> "Your update is ready."
-            is UpdateUi.Failed -> state.message
-        }
-        if (text != null) Text(text, Modifier.padding(top = 6.dp), style = CineType.Caption, color = if (state is UpdateUi.Failed) Coral else TextSecondary)
-        Spacer(Modifier.height(12.dp))
-        when (state) {
-            is UpdateUi.Downloading -> LinearProgressIndicator(
-                progress = { state.progress }, modifier = Modifier.fillMaxWidth(), color = Violet, trackColor = InkBorder,
-            )
-            is UpdateUi.Ready -> CineAction("Install ${state.update.version}", onClick = {
-                runCatching { UpdateChecker.install(context, state.file) }
-                    .onFailure { updateState = UpdateUi.Failed("Could not open the installer.") }
-            })
-            is UpdateUi.Available -> CineAction("Download ${state.update.version}", onClick = {
-                updateState = UpdateUi.Downloading(0f)
-                scope.launch {
-                    updateState = UpdateChecker.download(context, state.update) { progress ->
-                        updateState = UpdateUi.Downloading(progress)
-                    }.fold(
-                        onSuccess = { file -> UpdateUi.Ready(state.update, file) },
-                        onFailure = { error -> UpdateUi.Failed(error.message ?: "Download failed") },
-                    )
-                }
-            })
-            else -> CineAction(
-                if (state == UpdateUi.Checking) "Checking…" else "Check for updates",
-                busy = state == UpdateUi.Checking, secondary = true,
-                onClick = {
-                    updateState = UpdateUi.Checking
-                    scope.launch {
-                        updateState = UpdateChecker.check().fold(
-                            onSuccess = { update -> if (update == null) UpdateUi.UpToDate else UpdateUi.Available(update) },
-                            onFailure = { error -> UpdateUi.Failed(error.message ?: "Update check failed") },
-                        )
-                    }
-                },
-            )
-        }
-    }
-}
-
-private sealed interface UpdateUi {
-    data object Idle : UpdateUi
-    data object Checking : UpdateUi
-    data object UpToDate : UpdateUi
-    data class Available(val update: UpdateChecker.Update) : UpdateUi
-    data class Downloading(val progress: Float) : UpdateUi
-    data class Ready(val update: UpdateChecker.Update, val file: java.io.File) : UpdateUi
-    data class Failed(val message: String) : UpdateUi
 }

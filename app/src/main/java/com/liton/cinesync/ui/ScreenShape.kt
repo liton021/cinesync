@@ -1,5 +1,7 @@
 package com.liton.cinesync.ui
 
+import com.liton.cinesync.data.ChatWidth
+
 /**
  * Pure layout decisions shared by the screens, so they can be unit tested
  * without a device.
@@ -45,10 +47,11 @@ object ScreenShape {
      * window, clamped so it never swallows the video on a small phone or turns
      * into a sliver on a tablet.
      */
-    fun chatRailWidthDp(screenWidthDp: Int): Int =
-        (screenWidthDp * 0.36f).toInt().coerceIn(260, 380)
+    fun chatRailWidthDp(screenWidthDp: Int, preference: ChatWidth = ChatWidth.NORMAL): Int =
+        (screenWidthDp * preference.fraction).toInt().coerceIn(preference.minimum, preference.maximum)
 
     // If splitting the window would squeeze the player controls, show chat
     // over the picture instead. Closing it restores the full controller.
-    fun canSplitChat(widthDp: Int): Boolean = widthDp - chatRailWidthDp(widthDp) >= 320
+    fun canSplitChat(widthDp: Int, preference: ChatWidth = ChatWidth.NORMAL): Boolean =
+        widthDp - chatRailWidthDp(widthDp, preference) >= 320
 }

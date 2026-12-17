@@ -20,6 +20,10 @@ import com.liton.cinesync.data.StoredChat
 import com.liton.cinesync.sync.ChatDelivery
 import com.liton.cinesync.sync.MessageType
 import com.liton.cinesync.sync.SyncMessage
+import com.liton.cinesync.sync.QueueItem
+import com.liton.cinesync.sync.CHAT_REACTIONS
+import com.liton.cinesync.sync.QUEUE_LIMIT
+import com.liton.cinesync.sync.validVideoUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -46,6 +50,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -83,6 +88,7 @@ internal class FirebaseRoomTransport(
         var cleanup: (() -> Unit)? = null
         val receivedSignals = LinkedHashSet<String>()
         val receipted = hashSetOf<String>()
+        val chatKeys = ConcurrentHashMap<String, String>()
         val presence: DatabaseReference get() = room.child("presence")
         fun serverNow() = System.currentTimeMillis() + offsetMs
     }
@@ -233,7 +239,7 @@ internal class FirebaseRoomTransport(
     private suspend fun persistChat(active: Session, message: SyncMessage): Boolean {
         val id = "${message.from}:${message.id}"
         val previous = cache.chats(active.code).firstOrNull { it.id == id }
-        if (previous?.delivery == ChatDelivery.SENT || previous?.delivery == ChatDelivery.DELIVERED) {
+        if (previous != null && previous.delivery in setOf(ChatDelivery.SENT, ChatDelivery.DELIVERED, ChatDelivery.SEEN)) {
             active.emit?.invoke(RoomEvent.ChatStatus(id, previous.delivery))
             return true
         }
@@ -243,6 +249,7 @@ internal class FirebaseRoomTransport(
             createdAtMs = previous?.createdAtMs ?: active.serverNow(),
         )
         cache.mergeChats(active.code, listOf(stored))
+        active.chatKeys[id] = stored.remoteKey
         active.emit?.invoke(RoomEvent.ChatStatus(id, ChatDelivery.SENDING))
         return try {
             // updateChildren preserves a partner's receipt if the server accepted
@@ -263,6 +270,47 @@ internal class FirebaseRoomTransport(
         }
     }
 
+    override suspend fun markChatsSeen(ids: Set<String>) {
+        val active = session ?: return
+        if (!active.connected) error("Room is reconnecting")
+        val rows = cache.chats(active.code).filter { it.id in ids && it.message.from != clientId }
+        val updates = rows.associate { "chat/${it.remoteKey}/readBy/$clientId" to ServerValue.TIMESTAMP }
+        if (updates.isNotEmpty()) withTimeout(12_000) { active.room.updateChildren(updates).awaitResult() }
+    }
+
+    override suspend fun reactToChat(id: String, emoji: String?): Boolean {
+        val active = session ?: return false
+        if (!active.connected || emoji != null && emoji !in CHAT_REACTIONS) return false
+        val key = active.chatKeys[id] ?: cache.chats(active.code).firstOrNull { it.id == id }?.remoteKey ?: return false
+        return runCatching {
+            withTimeout(12_000) { active.room.child("chat/$key/reactions/$clientId").setValue(emoji).awaitResult() }
+        }.isSuccess
+    }
+
+    override suspend fun addToQueue(item: QueueItem): Boolean {
+        val active = session ?: return false
+        if (!active.connected || !validVideoUrl(item.url)) return false
+        return try {
+            withTimeout(12_000) {
+                active.room.child("queue").transact { data ->
+                    if (data.childrenCount >= QUEUE_LIMIT && !data.hasChild(item.id)) return@transact false
+                    data.child(item.id).value = mapOf("id" to item.id, "url" to item.url,
+                        "title" to item.title.take(120), "addedBy" to item.addedBy.take(40))
+                    true
+                } != null
+            }
+        } catch (error: CancellationException) { throw error } catch (_: Exception) { false }
+    }
+
+    override suspend fun removeFromQueue(id: String): Boolean {
+        val active = session ?: return false
+        if (!active.connected || !id.matches(Regex("[A-Za-z0-9_-]{1,120}"))) return false
+        return try {
+            withTimeout(12_000) { active.room.child("queue/$id").removeValue().awaitResult() }
+            true
+        } catch (error: CancellationException) { throw error } catch (_: Exception) { false }
+    }
+
     override fun events(): Flow<RoomEvent> = callbackFlow {
         val active = session
         if (active == null) { close(); return@callbackFlow }
@@ -275,6 +323,7 @@ internal class FirebaseRoomTransport(
             val listener = object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) = block(snapshot)
                 override fun onCancelled(error: DatabaseError) {
+                    trySend(RoomEvent.Status(ConnectionStatus.ERROR, error.message))
                     trySend(RoomEvent.Failed(error.message))
                 }
             }
@@ -282,12 +331,15 @@ internal class FirebaseRoomTransport(
             query.addValueEventListener(listener)
         }
         val local = cache.chats(active.code)
-        trySend(RoomEvent.ChatHistory(local.map { it.message }, local.associate { it.id to it.delivery }))
+        local.forEach { active.chatKeys[it.id] = it.remoteKey }
+        trySend(RoomEvent.ChatHistory(local.map { it.message }, local.associate { it.id to it.delivery },
+            local.associate { it.id to it.reactions }, initialSnapshot = true))
         // Flush only the current room's durable outbox. Failed writes remain tappable.
         local.filter { it.message.from == clientId && it.delivery == ChatDelivery.SENDING }.forEach {
             launch { sendChat(it.message) }
         }
         val chatCollector = launch(Dispatchers.IO) {
+            var initialRemote = true
             for (snapshot in snapshots) {
                 val rows = snapshot.children.mapNotNull { child ->
                     val message = decodeMessage(child.value) ?: return@mapNotNull null
@@ -295,16 +347,25 @@ internal class FirebaseRoomTransport(
                     val id = "${message.from}:${message.id}"
                     val mine = message.from == clientId
                     val delivered = child.child("deliveredBy").children.any { it.key != message.from }
+                    val seen = child.child("readBy").children.any { it.key != message.from }
                     val delivery = when {
+                        mine && seen -> ChatDelivery.SEEN
                         !mine || delivered -> ChatDelivery.DELIVERED
                         else -> ChatDelivery.SENT
                     }
+                    val reactions = child.child("reactions").children.mapNotNull { reaction ->
+                        val emoji = reaction.value as? String
+                        if (emoji !in CHAT_REACTIONS || reaction.key == null) null else reaction.key!! to emoji!!
+                    }.toMap()
+                    active.chatKeys[id] = child.key!!
                     StoredChat(message, delivery, child.key!!,
-                        (child.child("createdAtMs").value as? Number)?.toLong() ?: 0L)
+                        (child.child("createdAtMs").value as? Number)?.toLong() ?: 0L, reactions)
                 }
                 // Persist incoming messages before acknowledging delivery to the sender.
                 cache.mergeChats(active.code, rows)
-                trySend(RoomEvent.ChatHistory(rows.map { it.message }, rows.associate { it.id to it.delivery }))
+                trySend(RoomEvent.ChatHistory(rows.map { it.message }, rows.associate { it.id to it.delivery },
+                    rows.associate { it.id to it.reactions }, initialSnapshot = initialRemote))
+                initialRemote = false
                 for (row in rows) {
                     if (row.message.from == clientId || !active.receipted.add(row.remoteKey)) continue
                     active.room.child("chat/${row.remoteKey}/deliveredBy/$clientId")
@@ -315,6 +376,15 @@ internal class FirebaseRoomTransport(
             }
         }
         listen(active.room.child("chat").orderByKey().limitToLast(CHAT_HISTORY_LIMIT)) { snapshots.trySend(it) }
+        listen(active.room.child("queue").orderByKey().limitToFirst(QUEUE_LIMIT)) { snapshot ->
+            val items = snapshot.children.mapNotNull { child ->
+                val url = child.child("url").value as? String ?: return@mapNotNull null
+                if (!validVideoUrl(url)) return@mapNotNull null
+                QueueItem(child.key!!, url, (child.child("title").value as? String).orEmpty().take(120),
+                    (child.child("addedBy").value as? String).orEmpty().take(40))
+            }
+            trySend(RoomEvent.Queue(items))
+        }
         listen(active.room.database.getReference(".info/serverTimeOffset")) {
             active.offsetMs = (it.value as? Number)?.toLong() ?: 0L
         }

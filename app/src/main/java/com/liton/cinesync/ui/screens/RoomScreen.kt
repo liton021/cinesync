@@ -26,6 +26,11 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.QueuePlayNext
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -61,12 +68,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.liton.cinesync.R
+import com.liton.cinesync.MainActivity
+import com.liton.cinesync.data.ChatWidth
+import com.liton.cinesync.sync.ChatReply
+import com.liton.cinesync.sync.QueueItem
+import com.liton.cinesync.sync.roomConnectionLabel
+import com.liton.cinesync.sync.signaling.ConnectionStatus
 import com.liton.cinesync.sync.ChatMessage
 import com.liton.cinesync.sync.PlayerState
 import com.liton.cinesync.ui.ScreenShape
 import com.liton.cinesync.ui.components.ChatPanel
 import com.liton.cinesync.ui.components.PlaybackTimeline
 import com.liton.cinesync.ui.components.TransportButtons
+import com.liton.cinesync.ui.components.RoomQueueSheet
 import com.liton.cinesync.ui.theme.*
 import com.liton.cinesync.web.PlayerWebView
 import kotlinx.coroutines.delay
@@ -112,6 +126,24 @@ fun RoomScreen(
     unreadChatCount: Int = 0,
     onChatRead: () -> Unit = {},
     onRetryChat: (String) -> Unit = {},
+    onMessagesVisible: (Set<String>) -> Unit = {},
+    onSendReply: ((String, ChatReply?) -> Unit)? = null,
+    onReact: (String, String) -> Unit = { _, _ -> },
+    partnerTyping: Boolean = false,
+    connectionStatus: ConnectionStatus = ConnectionStatus.CONNECTED,
+    networkAvailable: Boolean = true,
+    actionHint: String? = null,
+    onSyncNow: () -> Unit = {},
+    queueItems: List<QueueItem> = emptyList(),
+    queueBusy: Boolean = false,
+    onAddToQueue: (String, String) -> Unit = { _, _ -> },
+    onRemoveFromQueue: (String) -> Unit = {},
+    onPlayQueued: (String) -> Unit = {},
+    chatWidth: ChatWidth = ChatWidth.NORMAL,
+    onChatWidthChange: (ChatWidth) -> Unit = {},
+    canEnterPip: Boolean = false,
+    onEnterPip: () -> Unit = {},
+    inPictureInPicture: Boolean = false,
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -121,6 +153,16 @@ fun RoomScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var copied by remember { mutableStateOf(false) }
     var confirmLeave by rememberSaveable(roomCode) { mutableStateOf(false) }
+    var showQueue by rememberSaveable(roomCode) { mutableStateOf(false) }
+    var chooseChatWidth by remember { mutableStateOf(false) }
+    var chatResumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            chatResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val configuration = LocalConfiguration.current
     // Hysteresis: the wide layout hides the system bars, which makes the window
@@ -156,10 +198,10 @@ fun RoomScreen(
 
     // The page's own fullscreen player (its fullscreen button, not ours).
     var siteFullscreen by remember { mutableStateOf(webView.isShowingSiteFullscreen()) }
-    val chatVisible = !siteFullscreen && (!fullscreen || chatOpen)
-    LaunchedEffect(chatVisible, unreadChatCount) {
-        if (chatVisible && unreadChatCount > 0) onChatRead()
-    }
+    val chatVisible = !inPictureInPicture && !siteFullscreen && (!fullscreen || chatOpen)
+    val readEnabled = chatResumed && !inPictureInPicture && !confirmLeave && !showQueue && !chooseChatWidth
+    val connected = networkAvailable && connectionStatus == ConnectionStatus.CONNECTED
+    val connectionLabel = if (!relayReady) "On this phone only" else roomConnectionLabel(connectionStatus, networkAvailable, partnerPresent, partnerName)
 
     DisposableEffect(webView) {
         webView.onWebFullscreenChanged = { active -> siteFullscreen = active }
@@ -174,8 +216,9 @@ fun RoomScreen(
     // One place decides the requested orientation: the page's own fullscreen
     // always wants landscape, an explicit zoom choice wins next, and otherwise
     // the device's own setting applies.
-    LaunchedEffect(siteFullscreen, orientationLock, activity) {
+    LaunchedEffect(siteFullscreen, orientationLock, activity, inPictureInPicture) {
         activity?.requestedOrientation = when {
+            inPictureInPicture -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             siteFullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else -> orientationLock ?: ActivityInfo.SCREEN_ORIENTATION_USER
         }
@@ -195,7 +238,7 @@ fun RoomScreen(
     }
 
     // Leave the innermost layer first, and confirm before ending the room.
-    BackHandler {
+    BackHandler(enabled = !inPictureInPicture) {
         when {
             siteFullscreen -> webView.exitSiteFullscreen()
             fullscreen && chatOpen -> chatOpen = false
@@ -207,11 +250,12 @@ fun RoomScreen(
     // Give the picture the whole screen in the wide layout (and always during
     // the page's own fullscreen). Re-applied on resume, because some devices
     // restore the system bars after an app switch.
-    DisposableEffect(fullscreen, siteFullscreen, activity, view, lifecycleOwner) {
+    DisposableEffect(fullscreen, siteFullscreen, activity, view, lifecycleOwner, inPictureInPicture) {
         val window = activity?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         fun applySystemBars() {
             if (controller == null) return
+            if (inPictureInPicture) return
             if (fullscreen || siteFullscreen) {
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -226,7 +270,7 @@ fun RoomScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         // A movie is exactly the case where the display must not fall asleep.
-        view.keepScreenOn = true
+        view.keepScreenOn = !inPictureInPicture
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             view.keepScreenOn = false
@@ -243,30 +287,33 @@ fun RoomScreen(
 
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val portrait = !fullscreen && !siteFullscreen
+            val portrait = !inPictureInPicture && !fullscreen && !siteFullscreen
             val videoHeight = minOf(maxWidth * (9f / 16f), maxHeight * .45f)
             val width = maxWidth.value.toInt()
-            val railWidth = minOf(maxWidth, ScreenShape.chatRailWidthDp(width).dp)
+            val railWidth = minOf(maxWidth, ScreenShape.chatRailWidthDp(width, chatWidth).dp)
             val railOpen = fullscreen && chatVisible
             val rail by animateDpAsState(if (railOpen) railWidth else 0.dp, tween(190), label = "Chat width")
             // Animate only the rail. Resizing the web page on every frame also
             // makes some adaptive players reconsider quality on every frame.
             val videoSize = when {
                 portrait -> Modifier.height(videoHeight).aspectRatio(16f / 9f)
-                railOpen && ScreenShape.canSplitChat(width) -> Modifier.fillMaxSize().absolutePadding(left = railWidth)
+                railOpen && ScreenShape.canSplitChat(width, chatWidth) -> Modifier.fillMaxSize().absolutePadding(left = railWidth)
                 else -> Modifier.fillMaxSize()
             }
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 // This AndroidView must stay at one composition site. Moving even
                 // the same WebView between parents can hide the document and
                 // pause its media. Only the bounds and the overlays change.
-                Box(videoSize.background(Color.Black).testTag("room-video")) {
+                Box(videoSize.background(Color.Black).testTag("room-video").onGloballyPositioned { coordinates ->
+                    val bounds = coordinates.boundsInWindow()
+                    (activity as? MainActivity)?.pipSourceBounds = android.graphics.Rect(bounds.left.toInt(), bounds.top.toInt(), bounds.right.toInt(), bounds.bottom.toInt())
+                }) {
                     AndroidView(
                         factory = { webView }, modifier = Modifier.fillMaxSize(), onReset = null,
                         // The app reuses this view on returning from the browser.
                         onRelease = { player -> (player.parent as? ViewGroup)?.removeView(player) },
                     )
-                    if (!siteFullscreen) {
+                    if (!siteFullscreen && !inPictureInPicture) {
                         if (!hasContent) ChooseVideo(fullscreen, onOpenBrowser, ::toggleOrientation)
                         PlayerControls(
                             player = playerState, hasContent = hasContent, fullscreen = fullscreen,
@@ -276,6 +323,7 @@ fun RoomScreen(
                             onOpenBrowser = onOpenBrowser,
                             unreadChatCount = if (fullscreen && !chatOpen) unreadChatCount else 0,
                             onShowChat = { chatOpen = true },
+                            actionHint = actionHint,
                         ) { keepVisible ->
                             RoomHeader(
                                 roomCode = roomCode, copied = copied, fullscreen = fullscreen, chatOpen = chatOpen,
@@ -285,6 +333,16 @@ fun RoomScreen(
                                 onCopy = { keepVisible(); copyCode() },
                                 onOpenBrowser = { keepVisible(); onOpenBrowser() },
                                 onLeaveRoom = { keepVisible(); requestLeave() },
+                                connectionLabel = connectionLabel,
+                                connected = connected,
+                                actionHint = actionHint,
+                                onSyncNow = { keepVisible(); onSyncNow() },
+                                syncEnabled = connected && partnerPresent && playerState.hooked,
+                                queueCount = queueItems.size,
+                                onQueue = { keepVisible(); showQueue = true },
+                                onChatWidth = { chooseChatWidth = true },
+                                canEnterPip = canEnterPip && hasContent,
+                                onEnterPip = onEnterPip,
                                 unreadChatCount = unreadChatCount,
                                 onToggleChat = { keepVisible(); chatOpen = !chatOpen },
                             )
@@ -296,15 +354,23 @@ fun RoomScreen(
                         messages = chatMessages, draft = chatDraft,
                         onDraftChange = onChatDraftChange, onSend = onSendChat,
                         onRetry = onRetryChat,
+                        partnerTyping = partnerTyping, partnerName = partnerName,
+                        readEnabled = readEnabled && connected,
+                        onMessagesVisible = onMessagesVisible, onAtLatest = onChatRead,
+                        onSendReply = onSendReply, onReact = onReact,
                         modifier = Modifier.weight(1f), partnerPresent = partnerPresent,
                     )
                 }
             }
-            if (fullscreen && !siteFullscreen && rail > 0.dp) {
+            if (!inPictureInPicture && fullscreen && !siteFullscreen && rail > 0.dp) {
                 ChatPanel(
                     messages = chatMessages, draft = chatDraft, onDraftChange = onChatDraftChange,
                     onSend = onSendChat, partnerPresent = partnerPresent, onClose = { chatOpen = false },
                     onRetry = onRetryChat,
+                    partnerTyping = partnerTyping, partnerName = partnerName,
+                    readEnabled = readEnabled && connected,
+                    onMessagesVisible = onMessagesVisible, onAtLatest = onChatRead,
+                    onSendReply = onSendReply, onReact = onReact,
                     shape = AbsoluteRoundedCornerShape(topRight = 16.dp, bottomRight = 16.dp),
                     modifier = Modifier.align(AbsoluteAlignment.CenterLeft).width(railWidth).fillMaxHeight()
                         .absoluteOffset(x = rail - railWidth).displayCutoutPadding(),
@@ -312,6 +378,20 @@ fun RoomScreen(
             }
         }
     }
+
+    if (showQueue && !inPictureInPicture) RoomQueueSheet(queueItems, queueBusy, connected,
+        onDismiss = { showQueue = false }, onAdd = onAddToQueue, onRemove = onRemoveFromQueue,
+        onPlay = { onPlayQueued(it); showQueue = false })
+
+    if (chooseChatWidth && !inPictureInPicture) AlertDialog(
+        onDismissRequest = { chooseChatWidth = false }, title = { Text("Landscape chat width") },
+        text = { Column { ChatWidth.entries.forEach { width ->
+            Row(Modifier.fillMaxWidth().clickable { onChatWidthChange(width); chooseChatWidth = false }
+                .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = chatWidth == width, onClick = null)
+                Text(width.label, style = CineType.Body)
+            }
+        } } }, confirmButton = { TextButton(onClick = { chooseChatWidth = false }) { Text("Close") } })
 
     if (confirmLeave) {
         AlertDialog(
@@ -341,9 +421,20 @@ private fun RoomHeader(
     onShare: () -> Unit,
     onOpenBrowser: () -> Unit,
     onLeaveRoom: () -> Unit,
+    connectionLabel: String,
+    connected: Boolean,
+    actionHint: String?,
+    onSyncNow: () -> Unit,
+    syncEnabled: Boolean,
+    queueCount: Int,
+    onQueue: () -> Unit,
+    onChatWidth: () -> Unit,
+    canEnterPip: Boolean,
+    onEnterPip: () -> Unit,
     onToggleChat: () -> Unit = {},
     unreadChatCount: Int = 0,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -358,7 +449,7 @@ private fun RoomHeader(
             verticalArrangement = Arrangement.Center,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                PresenceDot(partnerPresent)
+                PresenceDot(connected && partnerPresent)
                 Text(
                     roomCode, style = CineType.Code, color = TextPrimary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
@@ -374,14 +465,14 @@ private fun RoomHeader(
                 when {
                     copied -> "Room code copied"
                     statusMessage != null -> statusMessage
-                    !relayReady -> "On this phone only"
-                    partnerPresent -> "${partnerName ?: "Partner"} is here"
-                    else -> "Waiting for partner"
+                    actionHint != null -> actionHint
+                    else -> connectionLabel
                 },
                 style = CineType.Caption,
                 color = when {
                     copied -> Mint
                     statusMessage != null -> Amber
+                    !connected && relayReady -> Amber
                     partnerPresent -> Mint
                     else -> TextPrimary
                 },
@@ -392,16 +483,27 @@ private fun RoomHeader(
         if (fullscreen) {
             ChatButton(chatOpen, if (chatOpen) 0 else unreadChatCount, onToggleChat)
         }
-        if (relayReady) {
-            IconButton(onClick = onShare) { Icon(Icons.Rounded.Share, "Share room code", tint = TextPrimary) }
-        }
-
         IconButton(onClick = onOpenBrowser) {
             Icon(
                 imageVector = Icons.Default.Language,
                 contentDescription = "Open browser",
                 tint = TextPrimary,
             )
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreVert, "Room actions", tint = TextPrimary) }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text("Sync now") }, enabled = syncEnabled,
+                    leadingIcon = { Icon(Icons.Rounded.Sync, null) }, onClick = { menuOpen = false; onSyncNow() })
+                DropdownMenuItem(text = { Text("Queue ($queueCount)") },
+                    leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, null) }, onClick = { menuOpen = false; onQueue() })
+                DropdownMenuItem(text = { Text("Landscape chat width") },
+                    leadingIcon = { Icon(Icons.Rounded.ViewSidebar, null) }, onClick = { menuOpen = false; onChatWidth() })
+                if (canEnterPip) DropdownMenuItem(text = { Text("Picture-in-Picture") },
+                    leadingIcon = { Icon(Icons.Rounded.PictureInPictureAlt, null) }, onClick = { menuOpen = false; onEnterPip() })
+                if (relayReady) DropdownMenuItem(text = { Text("Share room code") },
+                    leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = { menuOpen = false; onShare() })
+            }
         }
         TextButton(
             onClick = onLeaveRoom,
@@ -454,6 +556,7 @@ private fun PlayerControls(
     onOpenBrowser: () -> Unit,
     unreadChatCount: Int,
     onShowChat: () -> Unit,
+    actionHint: String?,
     header: @Composable (keepVisible: () -> Unit) -> Unit,
 ) {
     val playing = hasContent && !player.paused
@@ -542,6 +645,10 @@ private fun PlayerControls(
                 }
             }
         }
+        if (!visible && actionHint != null) Text(actionHint,
+            Modifier.align(Alignment.TopCenter).padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(.8f)).padding(horizontal = 12.dp, vertical = 6.dp),
+            color = TextPrimary, style = CineType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
         // Keep a new reply reachable without dimming the movie or bringing
         // back the full transport overlay.
         if (!visible && unreadChatCount > 0) {
