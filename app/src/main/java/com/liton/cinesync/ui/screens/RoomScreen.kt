@@ -144,6 +144,7 @@ fun RoomScreen(
     canEnterPip: Boolean = false,
     onEnterPip: () -> Unit = {},
     inPictureInPicture: Boolean = false,
+    onStopTyping: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -202,6 +203,9 @@ fun RoomScreen(
     val readEnabled = chatResumed && !inPictureInPicture && !confirmLeave && !showQueue && !chooseChatWidth
     val connected = networkAvailable && connectionStatus == ConnectionStatus.CONNECTED
     val connectionLabel = if (!relayReady) "On this phone only" else roomConnectionLabel(connectionStatus, networkAvailable, partnerPresent, partnerName)
+    LaunchedEffect(chatVisible, chatResumed, confirmLeave, showQueue) {
+        if (!chatVisible || !chatResumed || confirmLeave || showQueue) onStopTyping()
+    }
 
     DisposableEffect(webView) {
         webView.onWebFullscreenChanged = { active -> siteFullscreen = active }

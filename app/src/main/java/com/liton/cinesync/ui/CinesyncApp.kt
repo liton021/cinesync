@@ -106,7 +106,8 @@ fun CinesyncApp() {
                 onAddToQueue = engine::addToQueue, onRemoveFromQueue = engine::removeFromQueue,
                 onPlayQueued = engine::playQueuedItem, chatWidth = chatWidth,
                 onChatWidthChange = { width -> scope.launch { settings.setChatWidth(width) } },
-                canEnterPip = main?.pipSupported == true, onEnterPip = { main?.enterRoomPip() }, inPictureInPicture = inPip)
+                canEnterPip = main?.pipSupported == true, onEnterPip = { main?.enterRoomPip() }, inPictureInPicture = inPip,
+                onStopTyping = { engine.setTyping(false) })
         }
         Screen.BROWSER -> BrowserScreen(session.browser, uiState.contentUrl.orEmpty(),
             onBackToRoom = { screen = Screen.ROOM }, onOpenInPlayer = { url ->

@@ -13,8 +13,10 @@ and the action fails before the build starts.
 workflow dispatch. It runs the JavaScript player tests and Android unit tests
 on every build. Pull requests and
 manual runs with `preview=true` also build **CineSync Preview** with release code
-and resource shrinking. The preview uses a debug signing key and its own
-application ID, so it can be installed alongside the public release.
+and resource shrinking. Trusted runs sign Preview with the configured stable
+key and its own application ID, so it can be installed alongside the public
+release and updated by later Previews. Fork pull requests fall back to a debug
+key and their APKs are not eligible for the verified in-app update channel.
 
 To run the phone UI tests on an Android 14 emulator and capture the
 `phone-screenshots` artifact, push the branch and run
@@ -55,6 +57,19 @@ For installable signed APKs on a branch, run
 `gh workflow run release.yml --ref <branch> -f version=v0.5.5 -f publish=false`.
 This stores each APK and the checksums as individual Actions artifacts. Pushing
 a version tag still publishes the release.
+
+For the separately installed Preview update channel, run Release on the feature
+branch with `-f version=v0.6.0-preview.1 -f channel=preview -f publish=false`.
+The suffix must be `-preview.<number>`. Its files are named
+`cinesync-preview-<abi>.apk`. A published Preview is a GitHub prerelease and never
+replaces `/releases/latest`. Increment the suffix for another Preview of the
+same base version. Build workflow artifacts use their workflow run number.
+
+The app checks GitHub's public releases API for the selected channel. Downloads
+must match the release checksum, package name, version and release certificate.
+The system installer performs final signature and update compatibility checks.
+Older Preview APKs used temporary keys; uninstall only CineSync Preview once to
+move to the stable Preview key. Release installs retain their existing data.
 
 ### Outputs
 

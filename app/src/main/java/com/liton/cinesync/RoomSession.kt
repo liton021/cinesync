@@ -14,12 +14,13 @@ import com.liton.cinesync.data.SettingsRepository
 import com.liton.cinesync.sync.*
 import com.liton.cinesync.sync.signaling.FirebaseConfig
 import com.liton.cinesync.sync.signaling.FirebaseRoomTransport
+import com.liton.cinesync.sync.signaling.RoomTransport
 import com.liton.cinesync.ui.LocalRoomTransport
 import com.liton.cinesync.web.*
 import kotlinx.coroutines.*
 
 /** A room outlives an Activity: the service and UI observe the same engine and player. */
-class RoomSession private constructor(context: Context, profile: Profile) {
+class RoomSession private constructor(context: Context, profile: Profile, transport: RoomTransport? = null) {
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val settings = SettingsRepository(app)
@@ -28,13 +29,14 @@ class RoomSession private constructor(context: Context, profile: Profile) {
     val browser = PlayerWebView(app).apply { loadBlank() }
     private var displayName = profile.name.ifBlank { "Movie fan" }
     val engine = SyncEngine(player,
-        if (relayConfigured) FirebaseRoomTransport(app, profile.participantId, { displayName }) else LocalRoomTransport(),
+        transport ?: if (relayConfigured) FirebaseRoomTransport(app, profile.participantId, { displayName }) else LocalRoomTransport(),
         scope, profile.participantId, displayName)
     var chatDraft by mutableStateOf("")
     var appVisible = true
         private set
     var chatNotifications = true
         private set
+    private var networkCleanup: () -> Unit = {}
 
     init {
         player.setAgentListener(object : AgentEventListener {
@@ -73,11 +75,13 @@ class RoomSession private constructor(context: Context, profile: Profile) {
             scope.launch { engine.setNetworkAvailable(available) }
         }
         refreshNetwork()
-        connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+        val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = refreshNetwork()
             override fun onLost(network: Network) = refreshNetwork()
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = refreshNetwork()
-        })
+        }
+        connectivity.registerDefaultNetworkCallback(callback)
+        networkCleanup = { connectivity.unregisterNetworkCallback(callback) }
     }
 
     fun startBackgroundConnection() {
@@ -105,5 +109,13 @@ class RoomSession private constructor(context: Context, profile: Profile) {
         var current: RoomSession? = null
             private set
         fun get(context: Context, profile: Profile): RoomSession = current ?: RoomSession(context, profile).also { current = it }
+        /** Instrumentation supplies a local relay; it must never contact a real room. */
+        internal fun useLocalRelay(context: Context, profile: Profile, transport: RoomTransport): RoomSession {
+            current?.let { previous ->
+                previous.leave(); previous.scope.cancel(); previous.networkCleanup()
+                previous.player.destroy(); previous.browser.destroy()
+            }
+            return RoomSession(context, profile, transport).also { current = it }
+        }
     }
 }

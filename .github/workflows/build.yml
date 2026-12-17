@@ -149,7 +149,9 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - name: Assemble debug app and instrumentation tests
-        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace --no-daemon
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace --no-daemon -Pkotlin.compiler.execution.strategy=in-process
+      - name: Release build memory before starting the phone
+        run: ./gradlew --stop
       - name: Enable emulator acceleration
         run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2.38.0
@@ -162,7 +164,7 @@ jobs:
           emulator-build: '12234392'
           arch: x86_64
           profile: pixel_4
-          ram-size: 4096M
+          ram-size: 2048M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -no-snapshot -camera-back none -no-metrics
           script: |

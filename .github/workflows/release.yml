@@ -152,18 +152,20 @@ jobs:
           name: CineSync ${{ env.RELEASE_TAG }}
           body: |
             ## What's new
-            - More room for chat: the room header and playback controls now sit over the 16:9 video, leaving the rest of the portrait screen for messages.
-            - Controls fade after three seconds of inactivity. Tap the picture to show them; holding a control or dragging the timeline keeps them visible.
-            - Drag the portrait timeline to preview a position, then release to seek once for both phones.
+            - Clear connection status, Sync now and short hints when either person changes playback.
+            - Seen receipts, typing indicators, quoted replies, emoji reactions and new-message navigation.
+            - A shared watch queue, expandable message editor and saved landscape chat width.
+            - Background chat notifications while a room is open and Picture-in-Picture with shared playback controls.
+            - Release notes, cancel/retry and verified APK downloads with separate Stable and Preview channels.
             - Tap Leave in the video header for a simple "Do you want to leave?" confirmation. Yes leaves the room; No keeps your conversation and draft. Android Back also confirms before leaving.
-            - Keeps saved room videos and positions, reliable chat delivery receipts, and separate landscape chat with uninterrupted playback.
+            - Keeps the 16:9 portrait player, spacious chat, three-second controls and saved room playback.
 
             ### Download
-            - **Most Android phones** — `cinesync-arm64-v8a.apk`
-            - **Older 32-bit ARM phones** — `cinesync-armeabi-v7a.apk`
-            - **x86_64 devices and emulators** — `cinesync-x86_64.apk`
+            - **Most Android phones** — the `arm64-v8a.apk` asset
+            - **Older 32-bit ARM phones** — the `armeabi-v7a.apk` asset
+            - **x86_64 devices and emulators** — the `x86_64.apk` asset
 
-            Install the matching APK on each phone. This release updates your existing stable CineSync app. CineSync Preview is a separate install.
+            Install the matching APK on both phones. Stable assets start with `cinesync-`; Preview assets start with `cinesync-preview-` and install separately. Older Previews used a different key and need one uninstall of CineSync Preview to move to the new Preview signing key.
           files: |
             out/*.apk
             out/SHA256SUMS.txt

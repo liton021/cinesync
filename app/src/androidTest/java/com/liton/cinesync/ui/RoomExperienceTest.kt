@@ -18,9 +18,22 @@ import com.liton.cinesync.web.PlayerWebView
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import android.graphics.Bitmap
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 
 class RoomExperienceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private fun capture(name: String) {
+        compose.waitForIdle()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.uiAutomation.waitForIdle(500, 5_000)
+        val bitmap = instrumentation.uiAutomation.takeScreenshot()
+        val folder = instrumentation.targetContext.getExternalFilesDir("screenshots")!!
+        folder.mkdirs()
+        File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
 
     @Test fun visibleMessagesSeenTypingReplyReactionAndLongDraft() {
         val seen = mutableSetOf<String>()
@@ -40,9 +53,11 @@ class RoomExperienceTest {
         compose.onNodeWithText("Sam is typing…").assertIsDisplayed()
         compose.runOnIdle { assertTrue("An offscreen message must not be marked seen", "sam:0" !in seen) }
         compose.onNodeWithText("Message 30").performTouchInput { longClick() }
+        capture("chat-message-actions")
         compose.onNodeWithText("Reply").performClick()
         compose.onNodeWithText("Replying to Sam").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).performTextInput("Replying now")
+        capture("chat-reply")
         compose.onNodeWithContentDescription("Send").performClick()
         compose.runOnIdle {
             assertEquals("Replying now", response?.first)
@@ -58,6 +73,7 @@ class RoomExperienceTest {
         compose.onNodeWithText("1800/2000").assertIsDisplayed()
         compose.onNodeWithContentDescription("Expand message editor").performClick()
         compose.onNodeWithContentDescription("Collapse message editor").assertIsDisplayed()
+        capture("chat-long-message")
         compose.onNode(hasSetTextAction()).performTextReplacement("a".repeat(2050))
         compose.runOnIdle { assertEquals(CHAT_TEXT_LIMIT, draft.length) }
     }
@@ -103,6 +119,7 @@ class RoomExperienceTest {
         }
         compose.onNodeWithText("Connected to Sam").assertIsDisplayed()
         compose.onNodeWithContentDescription("Room actions").performClick()
+        capture("room-actions")
         compose.onNodeWithText("Sync now").performClick()
         compose.runOnIdle { assertEquals(1, synced) }
         compose.onNodeWithContentDescription("Room actions").performClick()
@@ -112,6 +129,7 @@ class RoomExperienceTest {
         compose.onNodeWithContentDescription("Room actions").performClick()
         compose.onNodeWithText("Queue (1)").performClick()
         compose.onNodeWithText("First video").assertIsDisplayed()
+        capture("watch-queue")
         compose.onNodeWithText("Play next").performClick()
         compose.runOnIdle { assertEquals("first", selected); connected = false }
         compose.onNodeWithText("Your phone is offline").assertIsDisplayed()
