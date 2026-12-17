@@ -160,13 +160,14 @@ jobs:
           # ATD disables hardware rendering and produces black screenshots.
           # Use a rendered image to review the real Compose/WebView layout.
           target: google_apis
-          # Pin the renderer instead of taking emulator changes mid-release.
-          emulator-build: '12234392'
+          # Emulator 37.3.10 includes the host graphics-memory and API 34 ADB
+          # disconnect fixes missing from the old 35.2.10 runner.
+          emulator-build: '16970787'
           arch: x86_64
           profile: pixel_4
           ram-size: 2048M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -no-snapshot -camera-back none -no-metrics
+          emulator-options: -no-window -gpu software -feature -Vulkan -noaudio -no-boot-anim -no-snapshot -camera-back none -no-metrics
           script: |
             free -h
             adb shell wm size 720x1600
@@ -176,6 +177,12 @@ jobs:
             adb install -t app/build/outputs/apk/debug/app-x86_64-debug.apk
             adb install -t $(find app/build/outputs/apk/androidTest/debug -name '*.apk' | head -1)
             sh .github/scripts/phone-tests.sh
+      - name: Collect emulator host diagnostics on failure
+        if: failure()
+        run: |
+          free -h
+          ps -eo pid,rss,comm --sort=-rss | head -15
+          sudo dmesg | grep -Ei 'qemu|emulator|out of memory|killed process|segfault' | tail -40 || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
