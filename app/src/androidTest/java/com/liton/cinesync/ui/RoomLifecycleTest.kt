@@ -89,11 +89,29 @@ class RoomLifecycleTest {
                 // Tap through SystemUI to exercise Android's user-initiated
                 // notification launch, including its background-start permission.
                 assertTrue(device.openNotification())
-                val notification = checkNotNull(device.wait(Until.findObject(By.textContains(text)), 10_000)) {
+                var notification = checkNotNull(device.wait(Until.findObject(By.textContains(text)), 10_000)) {
                     "The notification must be visible in Android's notification shade: $text"
                 }
+                if (notification.resourceName == "com.android.systemui:id/notification_text") {
+                    // Auto-group summaries repeat child text but launch the
+                    // app's launcher intent. Expand and tap the actual message.
+                    var group = notification.parent
+                    var expanded = false
+                    while (group != null && !expanded) {
+                        val expand = group.findObject(By.res("android", "expand_button"))
+                            ?: group.findObject(By.res("com.android.systemui", "expand_button"))
+                            ?: group.findObject(By.desc("Expand"))
+                        if (expand != null) { expand.click(); expanded = true } else group = group.parent
+                    }
+                    check(expanded) { "Could not expand the notification group" }
+                    notification = checkNotNull(device.wait(Until.findObject(By.res("android", "text").textContains(text)), 10_000)) {
+                        "The individual message notification must be visible after expanding the group"
+                    }
+                }
                 if (screenshot != null) capture(screenshot)
+                val request = activity.openRoomRequest
                 notification.click()
+                compose.waitUntil(10_000) { activity.openRoomRequest > request }
             }
             val playerIdentity = session.player
             val beforePip = videoTime()
@@ -117,6 +135,9 @@ class RoomLifecycleTest {
             assertEquals("LIFECY", session.engine.state.value.roomCode)
             tapNotification("Message while CineSync", "background-chat-notification")
             compose.waitUntil(10_000) { session.appVisible && manager.activeNotifications.none { it.id == 201 } }
+            assertSame(session, RoomSession.current)
+            assertEquals("LIFECY", session.engine.state.value.roomCode)
+            compose.onNodeWithText("Message while CineSync is in the background").assertIsDisplayed()
             scenario.onActivity { session.leave() }
             compose.waitUntil(5_000) { manager.activeNotifications.none { it.id in setOf(200, 201) } }
             assertNull(session.engine.state.value.roomCode)
