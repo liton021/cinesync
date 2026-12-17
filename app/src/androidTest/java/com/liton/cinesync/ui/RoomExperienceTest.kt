@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.*
 import com.liton.cinesync.data.ChatWidth
@@ -66,7 +67,10 @@ class RoomExperienceTest {
         compose.onNodeWithContentDescription("Video surface").assertDoesNotExist()
         // Clear focus/IME before opening the actions again.
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        compose.onNodeWithText("Message 30").performTouchInput { longClick() }
+        // The first gesture above checks long-press itself. Use the message's
+        // accessibility action here so the IME closing cannot move its touch
+        // coordinates to a different message during this reaction check.
+        compose.onNodeWithText("Message 30").performSemanticsAction(SemanticsActions.OnLongClick) { it() }
         compose.onNodeWithContentDescription("React with ❤️").performClick()
         compose.runOnIdle { assertEquals("sam:30" to "❤️", reaction) }
         compose.runOnIdle { draft = "a".repeat(1800) }

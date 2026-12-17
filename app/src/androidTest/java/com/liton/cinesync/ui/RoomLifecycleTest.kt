@@ -3,6 +3,7 @@ package com.liton.cinesync.ui
 import android.app.NotificationManager
 import android.content.Intent
 import android.graphics.Bitmap
+import android.util.Log
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -135,12 +136,17 @@ class RoomLifecycleTest {
             assertEquals("LIFECY", session.engine.state.value.roomCode)
             tapNotification("Message while CineSync", "background-chat-notification")
             compose.waitUntil(10_000) { session.appVisible && manager.activeNotifications.none { it.id == 201 } }
+            Log.i("CineSyncLifecycle", "Returned from the individual chat notification")
             assertSame(session, RoomSession.current)
             assertEquals("LIFECY", session.engine.state.value.roomCode)
-            compose.onNodeWithText("Message while CineSync is in the background").assertIsDisplayed()
+            assertTrue(device.wait(Until.hasObject(By.pkg(context.packageName)
+                .text("Message while CineSync is in the background")), 10_000))
+            capture("room-from-notification")
+            Log.i("CineSyncLifecycle", "The same room displays the background message; leaving")
             scenario.onActivity { session.leave() }
             compose.waitUntil(5_000) { manager.activeNotifications.none { it.id in setOf(200, 201) } }
             assertNull(session.engine.state.value.roomCode)
+            Log.i("CineSyncLifecycle", "Room, service and notifications cleared")
         }
     }
 }

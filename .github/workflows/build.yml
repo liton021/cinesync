@@ -191,6 +191,7 @@ jobs:
             screenshots
             phone-results.txt
             phone-results-attempt1.txt
+            phone-lifecycle-results.txt
             phone-crash.txt
             phone-crash-attempt1.txt
             phone-player.txt

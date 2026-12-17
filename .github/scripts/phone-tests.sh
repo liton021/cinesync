@@ -8,8 +8,15 @@ phone_logcat_pid=$!
 trap 'kill "$phone_logcat_pid" 2>/dev/null || true' EXIT
 
 run_tests() {
-  timeout 300s adb shell am instrument -w -r -e firebaseSmoke false com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-results.txt
+  timeout 300s adb shell am instrument -w -r -e firebaseSmoke false -e notClass com.liton.cinesync.ui.RoomLifecycleTest com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-results.txt
   grep -Eq '^OK \([1-9][0-9]* tests?\)' phone-results.txt
+}
+
+run_lifecycle() {
+  # Start a fresh app/instrumentation process for real Activity and SystemUI
+  # transitions, independent of the component-only Compose test activities.
+  timeout 150s adb shell am instrument -w -r -e class com.liton.cinesync.ui.RoomLifecycleTest com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-lifecycle-results.txt
+  grep -Eq '^OK \(1 test\)' phone-lifecycle-results.txt
 }
 
 run_firebase() {
@@ -30,6 +37,8 @@ if ! run_tests; then
     status=1
   fi
 fi
+
+run_lifecycle || status=1
 
 if [ "${CINESYNC_FIREBASE_SMOKE:-false}" = "true" ]; then
   # Run after the UI suite: WebView startup is sensitive to a busy emulator.
