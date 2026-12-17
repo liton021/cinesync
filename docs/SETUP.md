@@ -26,6 +26,9 @@ the tests check controls, scrubbing and chat. A second fixture generates a
 video track in the WebView. Two sync engines exchange messages through an
 in-memory relay while the test rotates the phone, presses Back and checks
 that Play recovers from repeated page interruptions.
+The Activity/PiP/notification test runs in a separate instrumentation process;
+its result is saved in `phone-lifecycle-results.txt`. It taps real SystemUI
+notifications and verifies that leaving removes the room service and messages.
 
 For an end-to-end check of the Firebase Android SDK against the configured
 project, add `-f firebase=true`. This creates three disposable anonymous

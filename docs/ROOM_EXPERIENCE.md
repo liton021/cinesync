@@ -28,7 +28,7 @@ avoids adding unrelated visual treatments.
 - [x] Background notifications for new incoming chat in an active room.
 - [x] Picture-in-Picture with the same mounted player and playback actions.
 - [x] Update notes, cancellation/retry, integrity/signature checks and channel handling.
-- [ ] GitHub Actions unit, relay rules, phone UI and optimized APK checks.
+- [x] GitHub Actions unit, relay rules, phone UI and optimized APK checks.
 
 Notifications keep an active room connection through an Android foreground
 service. Explicitly leaving ends it; force-stopping the app also ends delivery.
@@ -50,3 +50,29 @@ readable. New room features should be used on the same version on both phones.
   to the room and checks service/notification cleanup on leave.
 - The optional Firebase SDK smoke probe also exercises Seen, reactions and queue
   between two disposable anonymous identities; it removes its test room.
+
+### Preview 1 evidence — 2026-12-17
+
+- [Build run 49983534810](https://github.com/liton021/cinesync/actions/runs/49983534810)
+  passed on `f072b35`: all eight page-agent tests, five database-rules checks,
+  Android unit tests, component UI suite (`OK (16 tests)`, including the live
+  Firebase case skipped here), separate Activity/PiP/service test (`OK (1 test)`)
+  and opted-in live Firebase SDK probe (`OK (1 test)`).
+- The Activity test opens real Android PiP, checks that video time advances,
+  expands Android's notification group, taps the actual message notification,
+  checks that the same room displays the message and verifies cleanup on Leave.
+  It runs in a fresh instrumentation process after the component UI tests.
+- [Release validation 49975338264](https://github.com/liton021/cinesync/actions/runs/49975338264)
+  produced `0.6.0-preview.1` / version code 27 APKs for ARM64, ARMv7 and x86_64.
+  Package, version, architecture and signatures passed in Actions; all three
+  downloaded files matched `SHA256SUMS.txt`. App sources and build configuration
+  are unchanged since this signed validation; subsequent fixes affect tests/CI.
+- The release certificate SHA-256 is
+  `4661323246a693fcaca0d470e32dbf8a2c874322fcc67c06454eb48486c0f0be`,
+  matching stable v0.5.5 and the verified updater's trusted certificate.
+
+Live SDK success confirms the configured project accepts these app operations.
+It does not confirm that production uses the exact checked-in database rules.
+The two-phone cap remains enforced by the app's membership transaction; the
+server-enforced fixed-slot schema is still separate work, as documented in
+[SETUP.md](SETUP.md#relay-firebase-realtime-database).
