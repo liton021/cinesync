@@ -67,6 +67,7 @@ fun UpdatesPanel() {
                     val previous = downloadJob
                     downloadJob = scope.launch {
                         previous?.cancelAndJoin()
+                        downloading = true
                         try {
                             UpdateChecker.download(context, selected) { progress = it }.fold(
                                 onSuccess = { ready = it }, onFailure = { message = it.message ?: "Download failed. Retry." })

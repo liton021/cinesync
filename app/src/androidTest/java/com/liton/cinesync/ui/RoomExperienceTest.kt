@@ -1,0 +1,125 @@
+package com.liton.cinesync.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.*
+import com.liton.cinesync.data.ChatWidth
+import com.liton.cinesync.sync.*
+import com.liton.cinesync.sync.signaling.ConnectionStatus
+import com.liton.cinesync.ui.components.ChatPanel
+import com.liton.cinesync.ui.screens.RoomScreen
+import com.liton.cinesync.ui.theme.CinesyncTheme
+import com.liton.cinesync.web.PlayerWebView
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class RoomExperienceTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun visibleMessagesSeenTypingReplyReactionAndLongDraft() {
+        val seen = mutableSetOf<String>()
+        var response: Pair<String, ChatReply?>? = null
+        var reaction: Pair<String, String>? = null
+        var draft by mutableStateOf("")
+        compose.setContent {
+            CinesyncTheme {
+                ChatPanel(messages = (0..30).map { ChatMessage("sam:$it", "Message $it", false, "Sam") } +
+                    ChatMessage("me:1", "Already seen", true, delivery = ChatDelivery.SEEN),
+                    draft = draft, onDraftChange = { draft = it }, onSend = {},
+                    partnerTyping = true, partnerName = "Sam", onMessagesVisible = { seen += it },
+                    onSendReply = { text, quoted -> response = text to quoted }, onReact = { id, emoji -> reaction = id to emoji })
+            }
+        }
+        compose.onNodeWithText("Seen ✓✓").assertIsDisplayed()
+        compose.onNodeWithText("Sam is typing…").assertIsDisplayed()
+        compose.runOnIdle { assertTrue("An offscreen message must not be marked seen", "sam:0" !in seen) }
+        compose.onNodeWithText("Message 30").performTouchInput { longClick() }
+        compose.onNodeWithText("Reply").performClick()
+        compose.onNodeWithText("Replying to Sam").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).performTextInput("Replying now")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.runOnIdle {
+            assertEquals("Replying now", response?.first)
+            assertEquals("sam:30", response?.second?.id)
+        }
+        compose.onNodeWithContentDescription("Video surface").assertDoesNotExist()
+        // Clear focus/IME before opening the actions again.
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText("Message 30").performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("React with ❤️").performClick()
+        compose.runOnIdle { assertEquals("sam:30" to "❤️", reaction) }
+        compose.runOnIdle { draft = "a".repeat(1800) }
+        compose.onNodeWithText("1800/2000").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Expand message editor").performClick()
+        compose.onNodeWithContentDescription("Collapse message editor").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).performTextReplacement("a".repeat(2050))
+        compose.runOnIdle { assertEquals(CHAT_TEXT_LIMIT, draft.length) }
+    }
+
+    @Test fun readingHistoryStaysInPlaceAndNewMessagesHaveAJumpButton() {
+        var messages by mutableStateOf((1..60).map { ChatMessage("sam:$it", "Message $it", false, "Sam") })
+        compose.setContent {
+            CinesyncTheme { ChatPanel(messages, "", {}, {}, modifier = Modifier.fillMaxWidth().height(360.dp)) }
+        }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(30)
+        compose.onNodeWithText("Latest messages").assertIsDisplayed()
+        compose.runOnIdle { messages = messages + ChatMessage("sam:61", "New reply", false, "Sam") }
+        compose.onNodeWithText("New reply").assertDoesNotExist()
+        compose.onNodeWithText("1 new message").assertIsDisplayed().performClick()
+        compose.onNodeWithText("New reply").assertIsDisplayed()
+        compose.onNodeWithText("1 new message").assertDoesNotExist()
+    }
+
+    @Test fun roomActionsShowConnectionSyncQueueAndSavedWidthAndHideInPip() {
+        var synced = 0
+        var pip = false
+        var inPip by mutableStateOf(false)
+        var connected by mutableStateOf(true)
+        var width by mutableStateOf(ChatWidth.NORMAL)
+        var queued by mutableStateOf(listOf(QueueItem("first", "https://example.com/first", "First video", "Sam")))
+        var selected = ""
+        compose.setContent {
+            val context = LocalContext.current
+            val player = remember { PlayerWebView(context) }
+            DisposableEffect(player) { onDispose { player.destroy() } }
+            CinesyncTheme {
+                RoomScreen("ABCDEF", player, PlayerState(hooked = true), hasContent = false,
+                    statusMessage = null, chatMessages = emptyList(), partnerPresent = true, partnerName = "Sam",
+                    relayReady = true, orientationLock = null, onOrientationLockChange = {}, onBack = {},
+                    onOpenBrowser = {}, onTogglePlay = {}, onSeekBy = {}, onSeekTo = {}, chatDraft = "", onChatDraftChange = {},
+                    onSendChat = {}, connectionStatus = ConnectionStatus.CONNECTED, networkAvailable = connected,
+                    onSyncNow = { synced++ }, queueItems = queued,
+                    onAddToQueue = { url, title -> queued = queued + QueueItem("second", url, title, "Me") },
+                    onRemoveFromQueue = { id -> queued = queued.filterNot { it.id == id } },
+                    onPlayQueued = { selected = it }, chatWidth = width, onChatWidthChange = { width = it },
+                    canEnterPip = true, onEnterPip = { pip = true }, inPictureInPicture = inPip)
+            }
+        }
+        compose.onNodeWithText("Connected to Sam").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Room actions").performClick()
+        compose.onNodeWithText("Sync now").performClick()
+        compose.runOnIdle { assertEquals(1, synced) }
+        compose.onNodeWithContentDescription("Room actions").performClick()
+        compose.onNodeWithText("Landscape chat width").performClick()
+        compose.onNodeWithText("Wide").performClick()
+        compose.runOnIdle { assertEquals(ChatWidth.WIDE, width) }
+        compose.onNodeWithContentDescription("Room actions").performClick()
+        compose.onNodeWithText("Queue (1)").performClick()
+        compose.onNodeWithText("First video").assertIsDisplayed()
+        compose.onNodeWithText("Play next").performClick()
+        compose.runOnIdle { assertEquals("first", selected); connected = false }
+        compose.onNodeWithText("Your phone is offline").assertIsDisplayed()
+        compose.runOnIdle { inPip = true }
+        compose.onNodeWithText("Room chat").assertDoesNotExist()
+        compose.onNodeWithText("Leave").assertDoesNotExist()
+        compose.onNodeWithTag("room-video").assertIsDisplayed()
+        compose.runOnIdle { inPip = false }
+        compose.onNodeWithText("Room chat").assertIsDisplayed()
+    }
+}

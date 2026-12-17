@@ -55,8 +55,8 @@ class RoomFeaturesTest {
         engine.syncNow(); runCurrent()
         assertEquals(listOf(MessageType.STATE_REQ), relay.sent.map { it.type })
         assertTrue(player.commands.isEmpty())
-        relay.inbox.emit(RoomEvent.Message(SyncMessage("state", "them", MessageType.STATE, 0,
-            Payload(url = "https://example.com/movie", pos = 12_000, playing = false))))
+        relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "state", from = "them", type = MessageType.STATE, roomTs = 0,
+            payload = Payload(url = "https://example.com/movie", pos = 12_000, playing = false))))
         assertTrue(player.commands.contains(PlayerCommand.SeekTo(12_000, false)))
         assertEquals("Synced with partner", engine.state.value.actionHint)
     }
@@ -69,7 +69,8 @@ class RoomFeaturesTest {
         assertEquals(1, relay.sent.count { it.type == MessageType.TYPING && it.payload.active == true })
         advanceTimeBy(3_501); runCurrent()
         assertEquals(false, relay.sent.last { it.type == MessageType.TYPING }.payload.active)
-        relay.inbox.emit(RoomEvent.Message(SyncMessage("typing", "them", MessageType.TYPING, 0, Payload(active = true))))
+        relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "typing", from = "them", type = MessageType.TYPING,
+            roomTs = 0, payload = Payload(active = true))))
         assertTrue(engine.state.value.partnerTyping)
         advanceTimeBy(5_001); runCurrent()
         assertFalse(engine.state.value.partnerTyping)

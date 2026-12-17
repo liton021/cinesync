@@ -74,8 +74,8 @@ fun ChatPanel(
         if (messages.lastOrNull()?.mine == true || atLatest) list.scrollToItem(0)
         else unreadBelow = unreadBelow + incoming
     }
-    LaunchedEffect(list, messages, readEnabled) {
-        if (!readEnabled) return@LaunchedEffect
+    LaunchedEffect(list, messages, readEnabled, selected) {
+        if (!readEnabled || selected != null) return@LaunchedEffect
         snapshotFlow {
             list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() to atLatest
         }.distinctUntilChanged().collect { (visible, latest) ->

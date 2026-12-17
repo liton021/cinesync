@@ -282,24 +282,28 @@ internal class FirebaseRoomTransport(
         val active = session ?: return false
         if (!active.connected || emoji != null && emoji !in CHAT_REACTIONS) return false
         val key = active.chatKeys[id] ?: cache.chats(active.code).firstOrNull { it.id == id }?.remoteKey ?: return false
-        return runCatching {
+        return try {
             withTimeout(12_000) { active.room.child("chat/$key/reactions/$clientId").setValue(emoji).awaitResult() }
-        }.isSuccess
+            true
+        } catch (_: TimeoutCancellationException) { false }
+        catch (error: CancellationException) { throw error } catch (_: Exception) { false }
     }
 
     override suspend fun addToQueue(item: QueueItem): Boolean {
         val active = session ?: return false
         if (!active.connected || !validVideoUrl(item.url)) return false
+        val queueKey = active.room.child("queue").push().key ?: return false
         return try {
             withTimeout(12_000) {
                 active.room.child("queue").transact { data ->
-                    if (data.childrenCount >= QUEUE_LIMIT && !data.hasChild(item.id)) return@transact false
-                    data.child(item.id).value = mapOf("id" to item.id, "url" to item.url,
+                    if (data.childrenCount >= QUEUE_LIMIT) return@transact false
+                    data.child(queueKey).value = mapOf("id" to queueKey, "url" to item.url,
                         "title" to item.title.take(120), "addedBy" to item.addedBy.take(40))
                     true
                 } != null
             }
-        } catch (error: CancellationException) { throw error } catch (_: Exception) { false }
+        } catch (_: TimeoutCancellationException) { false }
+        catch (error: CancellationException) { throw error } catch (_: Exception) { false }
     }
 
     override suspend fun removeFromQueue(id: String): Boolean {
@@ -308,7 +312,8 @@ internal class FirebaseRoomTransport(
         return try {
             withTimeout(12_000) { active.room.child("queue/$id").removeValue().awaitResult() }
             true
-        } catch (error: CancellationException) { throw error } catch (_: Exception) { false }
+        } catch (_: TimeoutCancellationException) { false }
+        catch (error: CancellationException) { throw error } catch (_: Exception) { false }
     }
 
     override fun events(): Flow<RoomEvent> = callbackFlow {

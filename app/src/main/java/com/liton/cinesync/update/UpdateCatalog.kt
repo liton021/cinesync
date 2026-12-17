@@ -43,7 +43,9 @@ object UpdateCatalog {
             val url = asset["browser_download_url"]?.jsonPrimitive?.content ?: return@mapNotNull null
             if (!url.startsWith("https://github.com/liton021/cinesync/releases/download/")) return@mapNotNull null
             val sum = assets.firstOrNull { it["name"]?.jsonPrimitive?.content == "SHA256SUMS.txt" }
-            AppUpdate(version, release["body"]?.jsonPrimitive?.content.orEmpty().take(12_000), filename, url,
+            val notes = release["body"]?.jsonPrimitive?.content.orEmpty().take(12_000)
+                .lineSequence().map { it.replace(Regex("^#{1,6}\\s+"), "").replace("**", "").replace("`", "") }.joinToString("\n")
+            AppUpdate(version, notes, filename, url,
                 asset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
                 asset["digest"]?.jsonPrimitive?.content?.removePrefix("sha256:")?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) },
                 sum?.get("browser_download_url")?.jsonPrimitive?.content, channel)

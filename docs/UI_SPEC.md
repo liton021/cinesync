@@ -24,12 +24,16 @@ right opens Settings.
 ## Room
 
 The header sits over the video and shows the room code and presence. Tap the
-code to copy it. The share icon opens the Android share sheet. The globe opens
+code to copy it. Share in the room menu opens the Android share sheet. The globe opens
 the video browser. Tap **Leave** in the header to open **Do you want to leave?**
 with **Yes** and **No** buttons, in portrait or landscape. Android Back opens
 the same confirmation before leaving the room. **Yes** leaves the room and
 releases the orientation lock. **No**, Back or tapping outside the dialog
 keeps the conversation and draft. The screen stays awake while the room is open.
+The header menu groups Sync now, Watch queue, landscape chat width, PiP and code
+sharing. Its status distinguishes this phone being offline, relay reconnection
+and the partner being away. A playback action briefly names who played, paused
+or sought. The normal header remains inside the picture.
 
 ### Video and controls
 
@@ -61,7 +65,7 @@ Back closes it first.
 
 New replies turn the fullscreen chat icon green and show an unread count, up
 to `9+`. The icon stays available when the playback controls fade. Opening
-chat or returning to portrait clears it. Your own messages and the initial
+chat at the latest messages clears it. Your own messages and the initial
 history do not count. New replies recovered on reconnect count once.
 
 Messages from this installation appear on the right. Incoming messages
@@ -70,10 +74,20 @@ return on rejoin. Messages sent before v0.4.3 may appear on the left because
 older clients did not persist a sender ID.
 
 The draft stays in the room when switching to the browser or closing the
-landscape chat rail. The field accepts up to 500 characters. Send with the
+landscape chat rail. The field accepts up to 2,000 characters, shows a count near
+the limit and can expand for longer drafts. Send with the
 arrow or the keyboard’s Send action. The portrait player shrinks while keeping
 its 16∶9 ratio when the keyboard leaves little vertical space. Very short
 viewports use a compact playback row inside the video.
+Long-press a message to Reply or choose a reaction. Quotes retain the original
+text and author. Each person can add one reaction and tap it again to remove it.
+Delivered means the partner device has saved a message; Seen means it was
+visible in an active chat. Hidden chat, PiP and background windows never send
+Seen receipts. Typing is temporary and expires after five seconds without a
+fresh signal. Older-message reading keeps its position; a new-message button
+returns to the bottom. Narrow, Normal and Wide landscape chat widths are saved
+per phone. The queue is shared, persists with the room and supports Add, Remove
+and Play next without automatic advancement.
 
 ## Browser
 
@@ -86,4 +100,10 @@ to the current room. The browser and player use separate WebViews.
 
 Tap the profile to rename it. Ad blocking offers Off, Built-in, DNS and Both.
 Updates shows the installed version and lets the user check for a release,
-download the APK for their phone and start the Android installer.
+choose Stable or Preview, read release notes, cancel/retry a download and start
+Android's installer only after checksum, package, version and certificate checks.
+Background chat notifications can be switched off. Android's notification
+permission is requested once when opening a room. A foreground service keeps
+the current room connection while the app is backgrounded. Leaving or dismissing
+the task ends it. PiP retains the same player and hides all room/chat chrome;
+its Play/Pause action uses the room's existing shared controls.

@@ -13,6 +13,11 @@ on:
         description: Publish the signed APKs on GitHub Releases
         type: boolean
         default: true
+      channel:
+        description: Stable release or Preview prerelease
+        type: choice
+        options: [stable, preview]
+        default: stable
 
 permissions:
   contents: write
@@ -22,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ inputs.version || github.ref_name }}
+      RELEASE_CHANNEL: ${{ inputs.channel || (contains(github.ref_name, '-preview') && 'preview' || 'stable') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -72,22 +78,37 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
       - name: Assemble signed release APKs
-        run: ./gradlew :app:assembleRelease --stacktrace --no-daemon
+        run: |
+          if [ "$RELEASE_CHANNEL" = preview ]; then
+            export CINESYNC_PREVIEW_SUFFIX="-${RELEASE_TAG#*-}"
+            [[ "$CINESYNC_PREVIEW_SUFFIX" =~ ^-preview\.[0-9]+$ ]]
+            ./gradlew :app:assemblePreview --stacktrace --no-daemon
+          else
+            ./gradlew :app:assembleRelease --stacktrace --no-daemon
+          fi
 
       - name: Verify and collect split APKs
         run: |
           tools="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/34.0.0"
           mkdir -p out
+          variant=release
+          prefix=cinesync
+          package=com.liton.cinesync
+          if [ "$RELEASE_CHANNEL" = preview ]; then
+            variant=preview
+            prefix=cinesync-preview
+            package=com.liton.cinesync.preview
+          fi
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            apk="app/build/outputs/apk/release/app-$abi-release.apk"
+            apk="app/build/outputs/apk/$variant/app-$abi-$variant.apk"
             "$tools/apksigner" verify --print-certs "$apk"
             info=$("$tools/aapt" dump badging "$apk" | sed -n '1p')
             echo "$info"
-            [[ "$info" == "package: name='com.liton.cinesync' "* ]]
+            [[ "$info" == "package: name='$package' "* ]]
             [[ "$info" == *"versionName='${RELEASE_TAG#v}'"* ]]
             actual=$(unzip -Z1 "$apk" | awk -F/ '/^lib\// {print $2}' | sort -u)
             test "$actual" = "$abi"
-            cp "$apk" "out/cinesync-$abi.apk"
+            cp "$apk" "out/$prefix-$abi.apk"
           done
           cd out
           ls -lh
@@ -98,21 +119,21 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && !inputs.publish
         uses: actions/upload-artifact@v7
         with:
-          path: out/cinesync-arm64-v8a.apk
+          path: out/*arm64-v8a.apk
           archive: false
 
       - name: Save signed 32-bit ARM APK
         if: github.event_name == 'workflow_dispatch' && !inputs.publish
         uses: actions/upload-artifact@v7
         with:
-          path: out/cinesync-armeabi-v7a.apk
+          path: out/*armeabi-v7a.apk
           archive: false
 
       - name: Save signed x86_64 APK
         if: github.event_name == 'workflow_dispatch' && !inputs.publish
         uses: actions/upload-artifact@v7
         with:
-          path: out/cinesync-x86_64.apk
+          path: out/*x86_64.apk
           archive: false
 
       - name: Save checksums
@@ -147,4 +168,5 @@ jobs:
             out/*.apk
             out/SHA256SUMS.txt
           draft: false
-          prerelease: false
+          prerelease: ${{ env.RELEASE_CHANNEL == 'preview' }}
+          make_latest: ${{ env.RELEASE_CHANNEL == 'preview' && 'false' || 'true' }}

@@ -148,6 +148,16 @@ room reads and writes for testing only.
 
 ## Future
 
+### v0.6.0 — Room experience (Preview)
+
+- [x] Clear device/relay/partner connection states, manual Sync now and action hints.
+- [x] Seen receipts, expiring typing, quoted replies and durable reactions.
+- [x] New-message navigation, expandable composer and 2,000 character limit.
+- [x] Shared queue and saved landscape chat width.
+- [x] Background room service, chat notifications and PiP with shared playback actions.
+- [x] Verified updates with release notes, cancel/retry and Stable/Preview channels.
+- [ ] Complete CI, Android lifecycle checks and Preview review.
+
 - [ ] Voice chat (WebRTC audio)
 - [ ] Manual countdown-sync UI for sites that block injection
 - [ ] Playback rate control

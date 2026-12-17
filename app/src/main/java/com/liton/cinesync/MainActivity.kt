@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
     var pipSourceBounds: Rect? = null
     private var pipEligible = false
     private var pipPaused = true
+    private var roomPipParams: PictureInPictureParams? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val pipSupported: Boolean get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
@@ -72,12 +73,14 @@ class MainActivity : ComponentActivity() {
         val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).setActions(listOf(action))
         pipSourceBounds?.takeUnless { it.isEmpty }?.let { builder.setSourceRectHint(it) }
         if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(pipEligible && !paused).setSeamlessResizeEnabled(true)
-        runCatching { setPictureInPictureParams(builder.build()) }
+        roomPipParams = builder.build()
+        runCatching { setPictureInPictureParams(roomPipParams!!) }
     }
 
     fun enterRoomPip() {
         if (!pipEligible) return
-        runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+        runCatching { enterPictureInPictureMode(roomPipParams ?: PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+            .onSuccess { entered -> if (!entered) RoomSession.current?.engine?.showMessage("Allow Picture-in-Picture in Android's app settings.") }
             .onFailure { RoomSession.current?.engine?.showMessage("Picture-in-Picture is unavailable. Check Android's app settings.") }
     }
 

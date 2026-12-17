@@ -77,7 +77,8 @@ android {
             // Use release shrinking while keeping test installs separate.
             initWith(getByName("release"))
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-preview.${providers.environmentVariable("GITHUB_RUN_NUMBER").orElse("1").get()}"
+            versionNameSuffix = providers.environmentVariable("CINESYNC_PREVIEW_SUFFIX")
+                .orElse("-preview.${providers.environmentVariable("GITHUB_RUN_NUMBER").orElse("1").get()}").get()
             signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
             matchingFallbacks += "release"
         }

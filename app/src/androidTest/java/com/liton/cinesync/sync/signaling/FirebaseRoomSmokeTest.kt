@@ -12,6 +12,7 @@ import com.liton.cinesync.sync.ChatDelivery
 import com.liton.cinesync.sync.MessageType
 import com.liton.cinesync.sync.Payload
 import com.liton.cinesync.sync.SyncMessage
+import com.liton.cinesync.sync.QueueItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
@@ -98,6 +99,15 @@ class FirebaseRoomSmokeTest {
                     awaitCondition { hostEvents.filterIsInstance<RoomEvent.ChatHistory>().any {
                         it.delivery[chatId] == ChatDelivery.DELIVERED
                     } }
+                    guest.transport.markChatsSeen(setOf(chatId))
+                    awaitCondition { hostEvents.filterIsInstance<RoomEvent.ChatHistory>().any { it.delivery[chatId] == ChatDelivery.SEEN } }
+                    assertTrue(guest.transport.reactToChat(chatId, "❤️"))
+                    awaitCondition { hostEvents.filterIsInstance<RoomEvent.ChatHistory>().any { it.reactions[chatId]?.get(guest.id) == "❤️" } }
+                    assertTrue(host.transport.addToQueue(QueueItem("probe", "https://example.com/next", "Next video", "host")))
+                    awaitCondition { guestEvents.filterIsInstance<RoomEvent.Queue>().lastOrNull()?.items?.size == 1 }
+                    val queueId = guestEvents.filterIsInstance<RoomEvent.Queue>().last().items.single().id
+                    assertTrue(guest.transport.removeFromQueue(queueId))
+                    awaitCondition { hostEvents.filterIsInstance<RoomEvent.Queue>().lastOrNull()?.items?.isEmpty() == true }
 
                     host.transport.saveRoomState(SavedRoomState("https://example.com/movie", 82_000L,
                         durationMs = 500_000L, paused = false))

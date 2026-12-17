@@ -36,6 +36,16 @@ Built for exactly two people at a distance — not a social platform.
 - **Room chat** keeps your messages on the right and shows sender names on
   incoming messages from updated clients. Chat fills the space below the video;
   rejoining restores up to 200 messages.
+- The room menu offers **Sync now**, a shared **Watch queue**, landscape chat
+  width and **Picture-in-Picture**. Network loss and relay reconnect have their
+  own status, and playback changes briefly name the person who made them.
+- Long-press a message to **Reply** or react. **Seen** means the message was
+  visible in your partner's active chat; Delivered still means their device
+  received it. Typing indicators expire automatically.
+- Reading older chat keeps your place. A new-message button returns to the
+  latest replies. The composer expands for long messages, up to 2,000 characters.
+- Background messages use Android notifications while a room is open. Leaving
+  the room, dismissing its task or force-stopping the app ends the active session.
 
 Turn the phone sideways and the room rearranges itself instead of squeezing the
 portrait layout into a short window:
@@ -116,6 +126,9 @@ If that file is absent the app still builds and runs, but cross-device rooms are
 
 ## Current status
 
+The `v0.6.0` Preview adds richer chat, a shared watch queue, connection status,
+manual resync, background notifications, PiP and verified update downloads.
+The selected scope and validation are tracked in [docs/ROOM_EXPERIENCE.md](docs/ROOM_EXPERIENCE.md).
 `v0.5.5` moves room actions and playback controls over the video to give chat
 more space, adds portrait scrubbing and asks before leaving a room.
 `v0.5.1` fixes room creation and joining after the Firebase SDK migration, and
@@ -137,9 +150,13 @@ the main-frame fallback and may not control cross-origin iframe players.
 ## Updates
 
 Settings has an **Updates** card that checks the latest public GitHub release,
-selects the APK for the phone's ABI, downloads it and opens the Android installer.
-The check and download work without a token after this repository is public.
-Android still asks the user to confirm installation.
+selects the APK for the phone's ABI, shows release notes and supports cancellation
+and retry. It verifies the checksum, version, package and signing certificate
+before offering Android's installer. Stable and Preview are separate packages
+and channels. Checking uses GitHub's public releases API without a token.
+Android still asks the user to confirm installation. Older Previews used
+temporary debug keys and need one uninstall of **CineSync Preview** to move to
+the new stable Preview key. Stable CineSync is unaffected by that migration.
 
 ## Requirements
 

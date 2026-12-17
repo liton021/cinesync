@@ -46,7 +46,7 @@ fun CinesyncApp() {
         }
         if (screen != Screen.ROOM) engine.setTyping(false)
     }
-    LaunchedEffect(screen, uiState.contentUrl, uiState.localPlayer.paused) {
+    LaunchedEffect(screen, uiState.contentUrl, uiState.localPlayer.paused, uiState.localPlayer.hooked) {
         main?.configureRoomPip(screen == Screen.ROOM && uiState.contentUrl != null && uiState.localPlayer.hooked,
             uiState.localPlayer.paused)
     }
