@@ -7,6 +7,9 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import com.liton.cinesync.*
 import com.liton.cinesync.data.Profile
 import com.liton.cinesync.data.SettingsRepository
@@ -52,7 +55,10 @@ class RoomLifecycleTest {
             session = RoomSession.useLocalRelay(context, Profile("Nadia", "lifecycle-phone"), relay)
         }
         runBlocking { session.engine.createRoom("LIFECY") }
-        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
+        // Keep the launch action identical to notification intents so
+        // ActivityScenario can track the Activity after onNewIntent replaces it.
+        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)
+            .setAction("com.liton.cinesync.OPEN_ROOM")).use { scenario ->
             scenario.onActivity {
                 session.startBackgroundConnection()
                 session.engine.loadUrl("https://example.com/lifecycle-fixture")
@@ -78,6 +84,17 @@ class RoomLifecycleTest {
                 }
                 return result.get(5, TimeUnit.SECONDS).toDouble()
             }
+            val device = UiDevice.getInstance(instrumentation)
+            fun tapNotification(text: String, screenshot: String? = null) {
+                // Tap through SystemUI to exercise Android's user-initiated
+                // notification launch, including its background-start permission.
+                assertTrue(device.openNotification())
+                val notification = checkNotNull(device.wait(Until.findObject(By.textContains(text)), 10_000)) {
+                    "The notification must be visible in Android's notification shade: $text"
+                }
+                if (screenshot != null) capture(screenshot)
+                notification.click()
+            }
             val playerIdentity = session.player
             val beforePip = videoTime()
             scenario.onActivity { it.configureRoomPip(true, false); it.enterRoomPip() }
@@ -86,7 +103,7 @@ class RoomLifecycleTest {
             assertSame(playerIdentity, RoomSession.current?.player)
             compose.waitUntil(8_000) { videoTime() > beforePip + 1.5 }
             capture("picture-in-picture")
-            manager.activeNotifications.first { it.id == 200 }.notification.contentIntent.send()
+            tapNotification("CineSync · LIFECY")
             compose.waitUntil(10_000) { !activity.isInPictureInPictureMode && session.appVisible }
             compose.onNodeWithText("Room chat").assertIsDisplayed()
 
@@ -98,7 +115,7 @@ class RoomLifecycleTest {
                 roomTs = 0, payload = Payload(text = "Message while CineSync is in the background", name = "Sam"))))
             compose.waitUntil(10_000) { manager.activeNotifications.any { it.id == 201 } }
             assertEquals("LIFECY", session.engine.state.value.roomCode)
-            manager.activeNotifications.first { it.id == 201 }.notification.contentIntent.send()
+            tapNotification("Message while CineSync", "background-chat-notification")
             compose.waitUntil(10_000) { session.appVisible && manager.activeNotifications.none { it.id == 201 } }
             scenario.onActivity { session.leave() }
             compose.waitUntil(5_000) { manager.activeNotifications.none { it.id in setOf(200, 201) } }
