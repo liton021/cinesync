@@ -35,8 +35,8 @@ The default phone tests do not contact Firebase. `phone-relay.txt` in the
 artifact contains SDK test failures and the room-open stage.
 
 Download one standalone APK per phone from the run's artifacts. Choose
-`app-arm64-v8a-preview.apk` for most phones, `app-armeabi-v7a-preview.apk` for
-32-bit ARM devices, or `app-x86_64-preview.apk` for x86_64 emulators.
+`cinesync-preview-arm64-v8a.apk` for most phones, `cinesync-preview-armeabi-v7a.apk`
+for 32-bit ARM devices, or `cinesync-preview-x86_64.apk` for x86_64 emulators.
 
 ## Release
 
@@ -45,8 +45,8 @@ Download one standalone APK per phone from the run's artifacts. Choose
 From the repository root:
 
 ```bash
-git tag -a v0.5.5 -m 'CineSync v0.5.5'
-git push origin v0.5.5
+git tag -a v0.6.0 -m 'CineSync v0.6.0'
+git push origin v0.6.0
 ```
 
 Use the tag matching `versionName` in `app/build.gradle.kts`. The Release
@@ -54,7 +54,7 @@ workflow tests the app, builds signed APKs, verifies the packages, versions and
 architectures, then publishes them with `SHA256SUMS.txt` on GitHub Releases.
 
 For installable signed APKs on a branch, run
-`gh workflow run release.yml --ref <branch> -f version=v0.5.5 -f publish=false`.
+`gh workflow run release.yml --ref <branch> -f version=v0.6.0 -f publish=false`.
 This stores each APK and the checksums as individual Actions artifacts. Pushing
 a version tag still publishes the release.
 

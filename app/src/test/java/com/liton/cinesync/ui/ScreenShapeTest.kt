@@ -1,5 +1,7 @@
 package com.liton.cinesync.ui
 
+import com.liton.cinesync.data.ChatWidth
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -85,5 +87,15 @@ class ScreenShapeTest {
     fun railAlwaysLeavesRoomForVideo() {
         val rail = ScreenShape.chatRailWidthDp(640)
         assertTrue("rail must leave half the width for video", rail <= 640 / 2)
+    }
+
+    @Test fun allChatWidthsReserveAUsablePlayerOrOverlayInstead() {
+        for (preference in ChatWidth.entries) for (width in 320..1600 step 20) {
+            if (ScreenShape.canSplitChat(width, preference)) {
+                assertTrue(width - ScreenShape.chatRailWidthDp(width, preference) >= 320)
+            }
+        }
+        assertTrue(ScreenShape.chatRailWidthDp(800, ChatWidth.NARROW) < ScreenShape.chatRailWidthDp(800, ChatWidth.NORMAL))
+        assertTrue(ScreenShape.chatRailWidthDp(800, ChatWidth.WIDE) > ScreenShape.chatRailWidthDp(800, ChatWidth.NORMAL))
     }
 }

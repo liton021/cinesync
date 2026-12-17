@@ -22,7 +22,8 @@ import com.liton.cinesync.ui.theme.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoomQueueSheet(items: List<QueueItem>, busy: Boolean, connected: Boolean,
-    onDismiss: () -> Unit, onAdd: (String, String) -> Unit, onRemove: (String) -> Unit, onPlay: (String) -> Unit) {
+    onDismiss: () -> Unit, onAdd: (String, String) -> Unit, onRemove: (String) -> Unit, onPlay: (String) -> Unit,
+    errorText: String? = null) {
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf<String?>(null) }
@@ -51,6 +52,7 @@ fun RoomQueueSheet(items: List<QueueItem>, busy: Boolean, connected: Boolean,
                 Text(if (busy) "Updating…" else "Add to queue")
             }
             if (!connected) Text("Reconnect to change the queue.", style = CineType.Caption, color = Amber)
+            if (errorText != null) Text(errorText, style = CineType.Caption, color = Coral)
             if (items.isEmpty()) Text("Add a link for what you want to watch next.",
                 Modifier.padding(vertical = 24.dp), style = CineType.Body, color = TextSecondary)
             else LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(bottom = 24.dp)) {

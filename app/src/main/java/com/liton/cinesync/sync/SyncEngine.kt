@@ -39,6 +39,7 @@ data class SyncUiState(
     val chatNotice: ChatNotice? = null,
     val queue: List<QueueItem> = emptyList(),
     val queueBusy: Boolean = false,
+    val queueError: String? = null,
     /**
      * The page both phones are meant to be showing. Set when either this
      * device or the partner picks a link, so the UI's "no content yet"
@@ -275,12 +276,14 @@ class SyncEngine(
         _state.value = _state.value.copy(
             contentUrl = url,
             localPlayer = PlayerState(),
-            toast = if (fromPartner) "Partner opened a new link" else _state.value.toast,
+            toast = if (fromPartner) null else _state.value.toast,
         )
         player.load(url)
+        if (fromPartner) showAction("${_state.value.partnerName ?: "Partner"} opened a video")
     }
 
     private fun resetPlayback() {
+        manualSyncRequested = false
         lastPeerReportAtMs = null
         clearPartnerWait()
         lastLocalControlAt = null
@@ -490,6 +493,7 @@ class SyncEngine(
         if (!state.isConnected || !state.networkAvailable) { showMessage("Reconnect before syncing"); return }
         if (!state.partnerPresent) { showMessage("Your partner is not in the room yet"); return }
         if (!state.localPlayer.hooked) { showMessage("Wait for the video to load"); return }
+        if (state.waitingForPartner || state.localPlayer.stalled) { showMessage("Wait until both videos are ready to sync"); return }
         manualSyncRequested = state.roomRole == RoomRole.Guest
         scope.launch {
             if (manualSyncRequested) send(MessageType.STATE_REQ) else sendState()
@@ -548,6 +552,7 @@ class SyncEngine(
 
     fun playQueuedItem(id: String) {
         val state = _state.value
+        if (state.queueBusy) return
         if (!state.isConnected || !state.networkAvailable) { showMessage("Reconnect before changing the video"); return }
         val item = state.queue.firstOrNull { it.id == id } ?: return
         loadUrl(item.url)
@@ -562,12 +567,13 @@ class SyncEngine(
             showMessage("Reconnect before changing the queue"); return
         }
         val room = state.roomCode
-        _state.value = state.copy(queueBusy = true)
+        _state.value = state.copy(queueBusy = true, queueError = null)
         scope.launch {
             try {
-                if (!change() && _state.value.roomCode == room) showMessage("Could not update queue. Check your connection and try again.")
+                if (!change() && _state.value.roomCode == room) _state.value = _state.value.copy(
+                    queueError = "Could not update queue. Check your connection and try again.")
             } catch (error: CancellationException) { throw error } catch (_: Exception) {
-                if (_state.value.roomCode == room) showMessage("Could not update queue. Try again.")
+                if (_state.value.roomCode == room) _state.value = _state.value.copy(queueError = "Could not update queue. Try again.")
             } finally { if (_state.value.roomCode == room) _state.value = _state.value.copy(queueBusy = false) }
         }
     }
@@ -621,6 +627,7 @@ class SyncEngine(
         actionJob?.cancel()
         seenMessages.clear()
         pendingSeen.clear()
+        manualSyncRequested = false
         chatJobs.values.forEach { it.cancel() }
         chatJobs.clear()
         transport.close()

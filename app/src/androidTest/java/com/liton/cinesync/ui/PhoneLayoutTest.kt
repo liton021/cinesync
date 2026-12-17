@@ -54,14 +54,20 @@ class PhoneLayoutTest {
         // reaches the display. Wait for Android's windows to settle as well.
         instrumentation.uiAutomation.waitForIdle(600, 6000)
         val folder = instrumentation.targetContext.getExternalFilesDir("screenshots")
-        val bitmap = instrumentation.uiAutomation.takeScreenshot()
-        File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        val colors = mutableSetOf<Int>()
-        for (y in 80 until bitmap.height - 80 step 24) {
-            for (x in 24 until bitmap.width - 24 step 24) colors += bitmap.getPixel(x, y)
+        var frame: Bitmap? = null
+        // SurfaceFlinger may return one black frame immediately after rotation.
+        // Retry capture until rendering arrives; keep the blank-screen assertion.
+        compose.waitUntil(5_000) {
+            val bitmap = instrumentation.uiAutomation.takeScreenshot()
+            val colors = mutableSetOf<Int>()
+            for (y in 40 until bitmap.height - 40 step 24) {
+                for (x in 24 until bitmap.width - 24 step 24) colors += bitmap.getPixel(x, y)
+            }
+            if (colors.size > 8) { frame = bitmap; true } else { bitmap.recycle(); false }
         }
+        val bitmap = checkNotNull(frame) { "Screenshot $name is blank; the emulator must support rendering" }
+        File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
-        check(colors.size > 8) { "Screenshot $name is blank; the emulator must support rendering" }
     }
 
     private fun showPlaybackControls() {

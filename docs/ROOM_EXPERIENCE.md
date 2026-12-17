@@ -16,18 +16,18 @@ avoids adding unrelated visual treatments.
 
 ## Delivery checklist
 
-- [ ] Connection status distinguishes device offline, relay reconnect and partner away.
-- [ ] Sync now and short playback action hints.
-- [ ] Durable Seen receipts for messages actually visible in an active chat.
-- [ ] Ephemeral typing with expiry and lifecycle cleanup.
-- [ ] Quoted replies and persistent per-participant emoji reactions.
-- [ ] New-message navigation without interrupting older-message reading.
-- [ ] Expandable composer and character count near the limit.
-- [ ] Durable shared queue with add, remove and Play next.
-- [ ] Saved Narrow / Normal / Wide landscape chat preference.
-- [ ] Background notifications for new incoming chat in an active room.
-- [ ] Picture-in-Picture with the same mounted player and playback actions.
-- [ ] Update notes, cancellation/retry, integrity/signature checks and channel handling.
+- [x] Connection status distinguishes device offline, relay reconnect and partner away.
+- [x] Sync now and short playback action hints.
+- [x] Durable Seen receipts for messages actually visible in an active chat.
+- [x] Ephemeral typing with expiry and lifecycle cleanup.
+- [x] Quoted replies and persistent per-participant emoji reactions.
+- [x] New-message navigation without interrupting older-message reading.
+- [x] Expandable composer and character count near the limit.
+- [x] Durable shared queue with add, remove and Play next.
+- [x] Saved Narrow / Normal / Wide landscape chat preference.
+- [x] Background notifications for new incoming chat in an active room.
+- [x] Picture-in-Picture with the same mounted player and playback actions.
+- [x] Update notes, cancellation/retry, integrity/signature checks and channel handling.
 - [ ] GitHub Actions unit, relay rules, phone UI and optimized APK checks.
 
 Notifications keep an active room connection through an Android foreground
@@ -35,3 +35,18 @@ service. Explicitly leaving ends it; force-stopping the app also ends delivery.
 PiP depends on device support and the source player allowing playback there.
 Chat and queue additions are optional fields/paths so older stored rooms remain
 readable. New room features should be used on the same version on both phones.
+
+## Validation
+
+- Pure engine tests cover resync without conflicting seeks, typing throttling and
+  expiry, viewport-only Seen, monotonic receipts, reply snapshots, reactions,
+  notification deduplication and shared queue operations.
+- Pure update tests cover numeric Preview versions, channel/package selection,
+  architecture selection and rejection of changed downloads.
+- Phone tests exercise long-press actions, quoted composition, new-message
+  navigation, the long editor, room menu, queue, width selection and PiP layout.
+- A separate Activity/service test opens a real Android PiP window with local
+  generated video, receives a background message through a local relay, returns
+  to the room and checks service/notification cleanup on leave.
+- The optional Firebase SDK smoke probe also exercises Seen, reactions and queue
+  between two disposable anonymous identities; it removes its test room.

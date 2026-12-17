@@ -134,8 +134,10 @@ fun RoomScreen(
     networkAvailable: Boolean = true,
     actionHint: String? = null,
     onSyncNow: () -> Unit = {},
+    canSyncNow: Boolean = true,
     queueItems: List<QueueItem> = emptyList(),
     queueBusy: Boolean = false,
+    queueError: String? = null,
     onAddToQueue: (String, String) -> Unit = { _, _ -> },
     onRemoveFromQueue: (String) -> Unit = {},
     onPlayQueued: (String) -> Unit = {},
@@ -155,6 +157,7 @@ fun RoomScreen(
     var copied by remember { mutableStateOf(false) }
     var confirmLeave by rememberSaveable(roomCode) { mutableStateOf(false) }
     var showQueue by rememberSaveable(roomCode) { mutableStateOf(false) }
+    var roomMenuOpen by remember { mutableStateOf(false) }
     var chooseChatWidth by remember { mutableStateOf(false) }
     var chatResumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(lifecycleOwner) {
@@ -200,11 +203,11 @@ fun RoomScreen(
     // The page's own fullscreen player (its fullscreen button, not ours).
     var siteFullscreen by remember { mutableStateOf(webView.isShowingSiteFullscreen()) }
     val chatVisible = !inPictureInPicture && !siteFullscreen && (!fullscreen || chatOpen)
-    val readEnabled = chatResumed && !inPictureInPicture && !confirmLeave && !showQueue && !chooseChatWidth
+    val readEnabled = chatResumed && !inPictureInPicture && !confirmLeave && !showQueue && !chooseChatWidth && !roomMenuOpen
     val connected = networkAvailable && connectionStatus == ConnectionStatus.CONNECTED
     val connectionLabel = if (!relayReady) "On this phone only" else roomConnectionLabel(connectionStatus, networkAvailable, partnerPresent, partnerName)
-    LaunchedEffect(chatVisible, chatResumed, confirmLeave, showQueue) {
-        if (!chatVisible || !chatResumed || confirmLeave || showQueue) onStopTyping()
+    LaunchedEffect(chatVisible, readEnabled) {
+        if (!chatVisible || !readEnabled) onStopTyping()
     }
 
     DisposableEffect(webView) {
@@ -300,6 +303,7 @@ fun RoomScreen(
             // Animate only the rail. Resizing the web page on every frame also
             // makes some adaptive players reconsider quality on every frame.
             val videoSize = when {
+                inPictureInPicture -> Modifier.fillMaxSize()
                 portrait -> Modifier.height(videoHeight).aspectRatio(16f / 9f)
                 railOpen && ScreenShape.canSplitChat(width, chatWidth) -> Modifier.fillMaxSize().absolutePadding(left = railWidth)
                 else -> Modifier.fillMaxSize()
@@ -328,6 +332,7 @@ fun RoomScreen(
                             unreadChatCount = if (fullscreen && !chatOpen) unreadChatCount else 0,
                             onShowChat = { chatOpen = true },
                             actionHint = actionHint,
+                            holdControls = roomMenuOpen || showQueue || chooseChatWidth || confirmLeave,
                         ) { keepVisible ->
                             RoomHeader(
                                 roomCode = roomCode, copied = copied, fullscreen = fullscreen, chatOpen = chatOpen,
@@ -341,12 +346,13 @@ fun RoomScreen(
                                 connected = connected,
                                 actionHint = actionHint,
                                 onSyncNow = { keepVisible(); onSyncNow() },
-                                syncEnabled = connected && partnerPresent && playerState.hooked,
+                                syncEnabled = canSyncNow && connected && partnerPresent && playerState.hooked && !playerState.stalled,
                                 queueCount = queueItems.size,
                                 onQueue = { keepVisible(); showQueue = true },
                                 onChatWidth = { chooseChatWidth = true },
                                 canEnterPip = canEnterPip && hasContent,
                                 onEnterPip = onEnterPip,
+                                menuOpen = roomMenuOpen, onMenuOpenChange = { roomMenuOpen = it },
                                 unreadChatCount = unreadChatCount,
                                 onToggleChat = { keepVisible(); chatOpen = !chatOpen },
                             )
@@ -385,7 +391,7 @@ fun RoomScreen(
 
     if (showQueue && !inPictureInPicture) RoomQueueSheet(queueItems, queueBusy, connected,
         onDismiss = { showQueue = false }, onAdd = onAddToQueue, onRemove = onRemoveFromQueue,
-        onPlay = { onPlayQueued(it); showQueue = false })
+        onPlay = { onPlayQueued(it); showQueue = false }, errorText = queueError)
 
     if (chooseChatWidth && !inPictureInPicture) AlertDialog(
         onDismissRequest = { chooseChatWidth = false }, title = { Text("Landscape chat width") },
@@ -397,7 +403,7 @@ fun RoomScreen(
             }
         } } }, confirmButton = { TextButton(onClick = { chooseChatWidth = false }) { Text("Close") } })
 
-    if (confirmLeave) {
+    if (confirmLeave && !inPictureInPicture) {
         AlertDialog(
             onDismissRequest = { confirmLeave = false },
             title = { Text("Do you want to leave?") },
@@ -435,10 +441,11 @@ private fun RoomHeader(
     onChatWidth: () -> Unit,
     canEnterPip: Boolean,
     onEnterPip: () -> Unit,
+    menuOpen: Boolean,
+    onMenuOpenChange: (Boolean) -> Unit,
     onToggleChat: () -> Unit = {},
     unreadChatCount: Int = 0,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -468,6 +475,7 @@ private fun RoomHeader(
             Text(
                 when {
                     copied -> "Room code copied"
+                    !connected && relayReady -> connectionLabel
                     statusMessage != null -> statusMessage
                     actionHint != null -> actionHint
                     else -> connectionLabel
@@ -495,18 +503,18 @@ private fun RoomHeader(
             )
         }
         Box {
-            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreVert, "Room actions", tint = TextPrimary) }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            IconButton(onClick = { onMenuOpenChange(true) }) { Icon(Icons.Rounded.MoreVert, "Room actions", tint = TextPrimary) }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuOpenChange(false) }) {
                 DropdownMenuItem(text = { Text("Sync now") }, enabled = syncEnabled,
-                    leadingIcon = { Icon(Icons.Rounded.Sync, null) }, onClick = { menuOpen = false; onSyncNow() })
+                    leadingIcon = { Icon(Icons.Rounded.Sync, null) }, onClick = { onMenuOpenChange(false); onSyncNow() })
                 DropdownMenuItem(text = { Text("Queue ($queueCount)") },
-                    leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, null) }, onClick = { menuOpen = false; onQueue() })
+                    leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, null) }, onClick = { onMenuOpenChange(false); onQueue() })
                 DropdownMenuItem(text = { Text("Landscape chat width") },
-                    leadingIcon = { Icon(Icons.Rounded.ViewSidebar, null) }, onClick = { menuOpen = false; onChatWidth() })
+                    leadingIcon = { Icon(Icons.Rounded.ViewSidebar, null) }, onClick = { onMenuOpenChange(false); onChatWidth() })
                 if (canEnterPip) DropdownMenuItem(text = { Text("Picture-in-Picture") },
-                    leadingIcon = { Icon(Icons.Rounded.PictureInPictureAlt, null) }, onClick = { menuOpen = false; onEnterPip() })
+                    leadingIcon = { Icon(Icons.Rounded.PictureInPictureAlt, null) }, onClick = { onMenuOpenChange(false); onEnterPip() })
                 if (relayReady) DropdownMenuItem(text = { Text("Share room code") },
-                    leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = { menuOpen = false; onShare() })
+                    leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = { onMenuOpenChange(false); onShare() })
             }
         }
         TextButton(
@@ -561,6 +569,7 @@ private fun PlayerControls(
     unreadChatCount: Int,
     onShowChat: () -> Unit,
     actionHint: String?,
+    holdControls: Boolean,
     header: @Composable (keepVisible: () -> Unit) -> Unit,
 ) {
     val playing = hasContent && !player.paused
@@ -575,8 +584,8 @@ private fun PlayerControls(
     LaunchedEffect(statusMessage) {
         if (statusMessage != null) keepVisible()
     }
-    LaunchedEffect(hasContent, visible, scrubbing, touching, interaction) {
-        if (hasContent && visible && !scrubbing && !touching) {
+    LaunchedEffect(hasContent, visible, scrubbing, touching, interaction, holdControls) {
+        if (hasContent && visible && !scrubbing && !touching && !holdControls) {
             delay(3_000)
             visible = false
         }

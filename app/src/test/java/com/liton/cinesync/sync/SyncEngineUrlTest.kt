@@ -100,7 +100,7 @@ class SyncEngineUrlTest {
         eventually { rig.engine.state.value.contentUrl }
         assertEquals("https://example.com/watch?v=1", rig.engine.state.value.contentUrl)
         assertEquals(listOf("https://example.com/watch?v=1"), rig.player.loads)
-        assertEquals("Partner opened a new link", rig.engine.state.value.toast)
+        assertEquals("Partner opened a video", eventually { rig.engine.state.value.actionHint })
     }
 
     @Test
