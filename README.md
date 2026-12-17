@@ -126,7 +126,7 @@ If that file is absent the app still builds and runs, but cross-device rooms are
 
 ## Current status
 
-The `v0.6.0` Preview adds richer chat, a shared watch queue, connection status,
+`v0.6.0` adds richer chat, a shared watch queue, connection status,
 manual resync, background notifications, PiP and verified update downloads.
 The selected scope and validation are tracked in [docs/ROOM_EXPERIENCE.md](docs/ROOM_EXPERIENCE.md).
 `v0.5.5` moves room actions and playback controls over the video to give chat

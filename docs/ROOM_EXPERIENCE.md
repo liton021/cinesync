@@ -71,6 +71,14 @@ readable. New room features should be used on the same version on both phones.
   `4661323246a693fcaca0d470e32dbf8a2c874322fcc67c06454eb48486c0f0be`,
   matching stable v0.5.5 and the verified updater's trusted certificate.
 
+### Stable promotion — 2026-12-17
+
+Preview 1 was reviewed and approved for the `v0.6.0` stable release. Promotion
+keeps the tested app sources and build configuration unchanged. The stable
+variant uses package `com.liton.cinesync`, version `0.6.0` / version code 27 and
+the same release certificate as v0.5.5, allowing an in-place update. Preview
+remains separately installed as `com.liton.cinesync.preview`.
+
 Live SDK success confirms the configured project accepts these app operations.
 It does not confirm that production uses the exact checked-in database rules.
 The two-phone cap remains enforced by the app's membership transaction; the
