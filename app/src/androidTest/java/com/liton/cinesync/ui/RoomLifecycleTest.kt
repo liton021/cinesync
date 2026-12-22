@@ -14,6 +14,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.liton.cinesync.*
+import com.liton.cinesync.R
 import com.liton.cinesync.data.Profile
 import com.liton.cinesync.data.SettingsRepository
 import com.liton.cinesync.sync.*
