@@ -3,6 +3,15 @@
 # The emulator occasionally kills the instrumentation process before any test
 # reports a failure; retry that case once, but never retry assertion failures.
 
+# On a cold API 34 boot the first display resize can leave a Pixel Launcher
+# ANR dialog covering other apps and consuming Back. Restart just the affected
+# launcher before instrumentation; never dismiss dialogs during a test.
+if adb shell dumpsys window windows | grep -q 'Application Not Responding: com.google.android.apps.nexuslauncher'; then
+  echo '::warning::Restarting unresponsive emulator launcher before testing'
+  adb shell am force-stop com.google.android.apps.nexuslauncher
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME || exit 1
+fi
+
 adb logcat -v threadtime > phone-logcat.txt &
 phone_logcat_pid=$!
 trap 'kill "$phone_logcat_pid" 2>/dev/null || true' EXIT

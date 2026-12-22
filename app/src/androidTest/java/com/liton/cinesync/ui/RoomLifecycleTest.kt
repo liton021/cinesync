@@ -113,10 +113,12 @@ class RoomLifecycleTest {
                     }
                     check(expanded) { "Could not expand the notification group" }
                 }
-                val item = device.wait(Until.findObject(child), 10_000)
+                check(device.wait(Until.hasObject(child), 10_000)) { "Missing individual notification for $title" }
+                val body = if (title == text) child else By.res(java.util.regex.Pattern.compile("android:id/(text|big_text)")).textContains(text)
+                val item = device.wait(Until.findObject(body), 10_000)
                 if (screenshot != null) capture(screenshot)
                 val request = activity.openRoomRequest
-                checkNotNull(item) { "Missing individual notification for $title" }.click()
+                checkNotNull(item) { "Missing message body for $title" }.click()
                 compose.waitUntil(10_000) { activity.openRoomRequest > request }
             }
             val playerIdentity = session.player
