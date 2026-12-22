@@ -152,7 +152,7 @@ class PlayerWebView @JvmOverloads constructor(
                 if (view !== webView) return
                 super.onPageFinished(view, url)
                 if (!frameMessagingEnabled) injectAgentFallback()
-                if (url != null && view != null && url == view.url && url != "about:blank") onVisited?.invoke(url, view.title.orEmpty())
+                if (url != null && url == view.url && url != "about:blank") onVisited?.invoke(url, view.title.orEmpty())
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {

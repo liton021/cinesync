@@ -252,7 +252,8 @@ fun ChatPanel(
         CHAT_STICKERS.keys.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 row.forEach { key ->
-                    TextButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp),
+                    TextButton(modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),
                         onClick = { onSticker?.invoke(key, reply); reply = null; stickers = false }) { Sticker(key) }
                 }
             }
@@ -375,7 +376,7 @@ private fun Sticker(key: String, ink: androidx.compose.ui.graphics.Color = Lilac
     val label = CHAT_STICKERS[key] ?: return
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         MovieSticker(key)
-        Text(label.substringAfter(' '), style = CineType.Caption, color = ink)
+        Text(label.substringAfter(' '), style = CineType.Caption, color = ink, textAlign = TextAlign.Center)
     }
 }
 

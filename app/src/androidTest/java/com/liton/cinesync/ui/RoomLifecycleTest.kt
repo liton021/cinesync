@@ -82,13 +82,14 @@ class RoomLifecycleTest {
             compose.onNodeWithText("Room chat").assertIsDisplayed()
             lateinit var activity: MainActivity
             scenario.onActivity { activity = it }
-            fun videoTime(): Double {
+            fun videoProperty(property: String): String {
                 val result = CompletableFuture<String>()
                 instrumentation.runOnMainSync {
-                    session.player.webView().evaluateJavascript("document.querySelector('video').currentTime") { result.complete(it) }
+                    session.player.webView().evaluateJavascript("document.querySelector('video').$property") { result.complete(it) }
                 }
-                return result.get(5, TimeUnit.SECONDS).toDouble()
+                return result.get(5, TimeUnit.SECONDS)
             }
+            fun videoTime() = videoProperty("currentTime").toDouble()
             val device = UiDevice.getInstance(instrumentation)
             fun tapNotification(text: String, title: String = text, screenshot: String? = null) {
                 // Tap through SystemUI to exercise Android's user-initiated
@@ -172,6 +173,22 @@ class RoomLifecycleTest {
             compose.onNodeWithText(context.getString(R.string.cancel_action)).performClick()
             compose.waitUntil(5_000) { activity.sharedLink == null }
             assertEquals("LIFECY", session.engine.state.value.roomCode)
+            // Verify that the production room menu reaches the movie tools and
+            // that a break actually pauses the attached site player.
+            relay.incoming.tryEmit(RoomEvent.Message(SyncMessage(id = "arrive", from = "partner", type = MessageType.HELLO,
+                roomTs = 0, payload = Payload(name = "Sam"))))
+            compose.waitUntil(5_000) { session.engine.state.value.partnerPresent }
+            if (compose.onAllNodesWithContentDescription("Room actions").fetchSemanticsNodes().isEmpty()) {
+                compose.onNodeWithContentDescription("Video surface").performClick()
+            }
+            compose.onNodeWithContentDescription("Room actions").performClick()
+            compose.onNodeWithText(context.getString(R.string.movie_night)).performClick()
+            compose.onNodeWithText(context.getString(R.string.pair_phone)).assertIsDisplayed().assertIsEnabled()
+            compose.onNodeWithText(context.getString(R.string.memories)).assertIsDisplayed()
+            capture("movie-night")
+            compose.onNodeWithText(context.getString(R.string.break_minutes, 2)).performClick()
+            compose.waitUntil(5_000) { session.engine.state.value.breakUntilMs != null && session.engine.state.value.manualResume }
+            compose.waitUntil(5_000) { videoProperty("paused") == "true" }
             Log.i("CineSyncLifecycle", "The same room displays the background message; leaving")
             scenario.onActivity { session.leave() }
             compose.waitUntil(5_000) { manager.activeNotifications.none { it.id in setOf(200, 201) } }
