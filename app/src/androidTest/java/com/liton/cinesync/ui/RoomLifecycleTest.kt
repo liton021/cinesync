@@ -90,14 +90,17 @@ class RoomLifecycleTest {
                 return result.get(5, TimeUnit.SECONDS).toDouble()
             }
             val device = UiDevice.getInstance(instrumentation)
-            fun tapNotification(text: String, screenshot: String? = null) {
+            fun tapNotification(text: String, title: String = text, screenshot: String? = null) {
                 // Tap through SystemUI to exercise Android's user-initiated
                 // notification launch, including its background-start permission.
                 assertTrue(device.openNotification())
-                var notification = checkNotNull(device.wait(Until.findObject(By.textContains(text)), 10_000)) {
+                val notification = checkNotNull(device.wait(Until.findObject(By.textContains(text)), 10_000)) {
                     "The notification must be visible in Android's notification shade: $text"
                 }
-                if (notification.resourceName == "com.android.systemui:id/notification_text") {
+                // BigTextStyle may use android:id/big_text instead of android:id/text.
+                // The child title is stable across collapsed and expanded content.
+                val child = By.res("android", "title").text(title)
+                if (notification.resourceName == "com.android.systemui:id/notification_text" && !device.hasObject(child)) {
                     // Auto-group summaries repeat child text but launch the
                     // app's launcher intent. Expand and tap the actual message.
                     var group = notification.parent
@@ -109,13 +112,11 @@ class RoomLifecycleTest {
                         if (expand != null) { expand.click(); expanded = true } else group = group.parent
                     }
                     check(expanded) { "Could not expand the notification group" }
-                    notification = checkNotNull(device.wait(Until.findObject(By.res("android", "text").textContains(text)), 10_000)) {
-                        "The individual message notification must be visible after expanding the group"
-                    }
                 }
+                val item = device.wait(Until.findObject(child), 10_000)
                 if (screenshot != null) capture(screenshot)
                 val request = activity.openRoomRequest
-                notification.click()
+                checkNotNull(item) { "Missing individual notification for $title" }.click()
                 compose.waitUntil(10_000) { activity.openRoomRequest > request }
             }
             val playerIdentity = session.player
@@ -147,7 +148,7 @@ class RoomLifecycleTest {
                 roomTs = 0, payload = Payload(text = "Message while CineSync is in the background", name = "Sam"))))
             compose.waitUntil(10_000) { manager.activeNotifications.any { it.id == 201 } }
             assertEquals("LIFECY", session.engine.state.value.roomCode)
-            tapNotification("Message while CineSync", "background-chat-notification")
+            tapNotification("Message while CineSync", "Sam", "background-chat-notification")
             compose.waitUntil(10_000) { session.appVisible && manager.activeNotifications.none { it.id == 201 } }
             Log.i("CineSyncLifecycle", "Returned from the individual chat notification")
             assertSame(session, RoomSession.current)

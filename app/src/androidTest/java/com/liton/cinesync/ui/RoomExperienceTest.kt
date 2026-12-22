@@ -120,6 +120,8 @@ class RoomExperienceTest {
         compose.onNodeWithText("Save edit").performClick()
         compose.runOnIdle { assertEquals("Ten works", edit) }
         compose.onNodeWithContentDescription("Stickers").performClick()
+        compose.onNodeWithText("Movie time!").assertIsDisplayed()
+        compose.onNodeWithText("My heart…").assertIsDisplayed()
         capture("movie-stickers")
         compose.onNodeWithText("Movie time!").performClick()
         compose.runOnIdle { assertEquals("popcorn", sticker) }

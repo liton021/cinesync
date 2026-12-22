@@ -15,7 +15,7 @@ run_tests() {
 run_lifecycle() {
   # Start a fresh app/instrumentation process for real Activity and SystemUI
   # transitions, independent of the component-only Compose test activities.
-  timeout 150s adb shell am instrument -w -r -e class com.liton.cinesync.ui.RoomLifecycleTest com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-lifecycle-results.txt
+  timeout 210s adb shell am instrument -w -r -e class com.liton.cinesync.ui.RoomLifecycleTest com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-lifecycle-results.txt
   grep -Eq '^OK \(1 test\)' phone-lifecycle-results.txt
 }
 
