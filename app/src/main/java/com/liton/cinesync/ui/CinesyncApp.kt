@@ -3,6 +3,10 @@ package com.liton.cinesync.ui
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -11,6 +15,8 @@ import com.liton.cinesync.RoomSession
 import com.liton.cinesync.data.AdBlockMode
 import com.liton.cinesync.data.ChatWidth
 import com.liton.cinesync.data.SettingsRepository
+import com.liton.cinesync.data.WatchPreferences
+import com.liton.cinesync.sync.signaling.RoomRole
 import com.liton.cinesync.ui.screens.*
 import kotlinx.coroutines.launch
 
@@ -32,9 +38,22 @@ fun CinesyncApp() {
     val engine = session.engine
     val player = session.player
     val uiState by engine.state.collectAsStateWithLifecycle()
+    val films by remember { settings.continueFilms }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val pair by remember { settings.pairedRoom }.collectAsStateWithLifecycle(initialValue = null)
+    val watch by remember { settings.watchPreferences }.collectAsStateWithLifecycle(initialValue = WatchPreferences())
+    val together by session.together.collectAsStateWithLifecycle()
+    val changeOptions: (WatchPreferences) -> Unit = { options -> scope.launch { settings.setWatchPreferences(options) } }
     var screen by remember { mutableStateOf(if (engine.state.value.roomCode == null) Screen.HOME else Screen.ROOM) }
     var orientationLock by remember { mutableStateOf<Int?>(null) }
     val inPip = main?.roomPip == true
+    val incoming = main?.sharedLink
+    LaunchedEffect(incoming, main?.reminderRoom) {
+        if (incoming != null || main?.reminderRoom != null) screen = if (uiState.roomCode != null) Screen.ROOM else Screen.HOME
+        if (uiState.roomCode != null && main?.reminderRoom != null) {
+            engine.showMessage(if (main.reminderRoom == uiState.roomCode) "It's movie night!" else "Movie night in ${main.reminderRoom}. Leave this room to switch.")
+            main.consumeReminder()
+        }
+    }
 
     LaunchedEffect(main?.openRoomRequest) {
         if (engine.state.value.roomCode != null) screen = Screen.ROOM
@@ -64,12 +83,25 @@ fun CinesyncApp() {
         NameSetupScreen { name -> scope.launch { settings.setDisplayName(name) } }
         return
     }
+    if (screen == Screen.ROOM && main != null && incoming != null && !inPip) {
+        AlertDialog(onDismissRequest = { main.consumeLink() }, title = { Text("Watch this link?") },
+            text = { Text(incoming, maxLines = 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+            confirmButton = { TextButton(onClick = { engine.loadUrl(incoming); main.consumeLink() }, enabled = uiState.isConnected) { Text("Open in room") } },
+            dismissButton = { Column {
+                TextButton(onClick = { engine.addToQueue(incoming, ""); main.consumeLink() },
+                    enabled = uiState.isConnected && !uiState.queueBusy) { Text("Add to queue") }
+                TextButton(onClick = { main.consumeLink() }) { Text("Cancel") }
+            } })
+    }
     when (screen) {
         Screen.HOME -> HomeScreen(profile.name, history, onOpenSettings = { screen = Screen.SETTINGS },
+            films = films, pair = pair, together = together, onInvite = session::sendInvite,
+            onForget = { scope.launch { settings.pair(null) } }, pendingLink = incoming,
+            onDiscardLink = { main?.consumeLink() }, reminder = main?.reminderRoom, onDismissReminder = { main?.consumeReminder() },
             onOpenRoom = { code, asHost ->
                 val result = if (asHost) engine.createRoom(code) else engine.joinRoom(code)
                 result.onSuccess {
-                    settings.recordRoom(code, wasHost = asHost)
+                    settings.recordRoom(code, wasHost = engine.state.value.roomRole == RoomRole.Host)
                     screen = Screen.ROOM
                     if (notifications) main?.requestRoomNotifications()
                     runCatching { session.startBackgroundConnection() }.onFailure {
@@ -82,12 +114,15 @@ fun CinesyncApp() {
             onBack = { screen = Screen.HOME }, onRename = { name -> scope.launch { settings.setDisplayName(name) } },
             onAdBlockModeChange = { mode -> scope.launch { settings.setAdBlockMode(mode) } },
             chatWidth = chatWidth, onChatWidthChange = { width -> scope.launch { settings.setChatWidth(width) } },
+            watch = watch, onWatchChange = changeOptions,
             chatNotifications = notifications, onChatNotificationsChange = { enabled ->
                 scope.launch { settings.setChatNotifications(enabled) }
                 if (enabled) main?.requestRoomNotifications(explicit = true)
             })
         Screen.ROOM -> uiState.roomCode?.let { code ->
             RoomScreen(roomCode = code, webView = player, playerState = uiState.localPlayer,
+                session = session, watch = watch, watchState = uiState, together = together, paired = pair?.code == code,
+                onWatchChange = changeOptions, showingShare = incoming != null,
                 hasContent = uiState.contentUrl != null,
                 statusMessage = if (uiState.waitingForPartner) "Waiting for partner’s video" else uiState.toast,
                 chatMessages = uiState.chatMessages, partnerPresent = uiState.partnerPresent,
@@ -110,12 +145,18 @@ fun CinesyncApp() {
                 canEnterPip = main?.pipSupported == true, onEnterPip = { main?.enterRoomPip() }, inPictureInPicture = inPip,
                 onStopTyping = { engine.setTyping(false) })
         }
-        Screen.BROWSER -> BrowserScreen(session.browser, uiState.contentUrl.orEmpty(),
+        Screen.BROWSER -> {
+            val favourites by remember { settings.favourites }.collectAsStateWithLifecycle(initialValue = emptyList())
+            val browsing by remember { settings.browsing }.collectAsStateWithLifecycle(initialValue = emptyList())
+            BrowserScreen(session.browser, uiState.contentUrl.orEmpty(), favourites = favourites, history = browsing,
+            onFavourite = { url, title -> scope.launch { settings.rememberPage(url, title, favourite = true) } },
+            onClearHistory = { scope.launch { settings.clearBrowsing(); session.browser.webView().clearHistory() } },
             onBackToRoom = { screen = Screen.ROOM }, onOpenInPlayer = { url ->
                 player.setSiteVolumeMax(true)
                 player.setCinemaMode(true)
                 engine.loadUrl(url)
                 screen = Screen.ROOM
             })
+        }
     }
 }

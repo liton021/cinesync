@@ -60,4 +60,36 @@ class SettingsRepositoryTest {
         readPreferences(write = true)
         assertEquals(ChatWidth.WIDE to false, readPreferences())
     }
+
+    @Test fun privateHistoryCanBeClearedWithoutLosingFavouritesPairOrProgress() = runBlocking {
+        val job = SupervisorJob()
+        try {
+            val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) {
+                File(folder.root, "films.preferences_pb")
+            }
+            val phone = SettingsRepository(store)
+            val saved = SavedPage("https://video.example/movie", "Film | Part 1")
+            phone.rememberPage(saved.url, saved.title)
+            phone.rememberPage(saved.url, saved.title, favourite = true)
+            phone.rememberPage("https://user@example.com/", "private")
+            phone.rememberPage("javascript:test()", "invalid")
+            assertEquals(listOf(saved), phone.browsing.first())
+            val pair = PairedRoom("TESTAB", false, "Sam")
+            phone.pair(pair)
+            val film = ContinueFilm(pair.code, false, saved.title, 2_000, 60_000)
+            phone.saveProgress(film)
+            phone.setWatchPreferences(WatchPreferences(true, true, 65))
+            phone.clearBrowsing()
+            val reopened = SettingsRepository(store)
+            assertEquals(emptyList<SavedPage>(), reopened.browsing.first())
+            assertEquals(listOf(saved), reopened.favourites.first())
+            assertEquals(pair, reopened.pairedRoom.first())
+            assertEquals(listOf(film), reopened.continueFilms.first())
+            assertEquals(WatchPreferences(true, true, 65), reopened.watchPreferences.first())
+            reopened.saveProgress(film.copy(position = 60_000))
+            assertEquals(emptyList<ContinueFilm>(), phone.continueFilms.first())
+            reopened.pair(null)
+            assertEquals(null, phone.pairedRoom.first())
+        } finally { job.cancelAndJoin() }
+    }
 }

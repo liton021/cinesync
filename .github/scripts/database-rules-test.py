@@ -56,7 +56,7 @@ class RoomRulesTest(unittest.TestCase):
     def test_authentication_and_membership_protect_room_content(self):
         self.assertEqual(401, request("PUT", "/rooms/ABCDEF/meta", self.host)[0])
         self.create()
-        for path in ("meta", "playback", "chat", "presence", "signals", "queue"):
+        for path in ("meta", "playback", "chat", "presence", "signals", "queue", "together"):
             self.assertEqual(401, request("GET", "/rooms/ABCDEF/" + path)[0])
         self.assertEqual(200, request("GET", "/rooms/ABCDEF/meta", uid="bob")[0])
         self.assertEqual(401, request("GET", "/rooms/ABCDEF/playback", uid="bob")[0])
@@ -82,6 +82,9 @@ class RoomRulesTest(unittest.TestCase):
         self.assertEqual(200, request("PUT", "/rooms/ABCDEF/queue/next", {"url": "https://example.com/next"}, uid="alice")[0])
         self.assertEqual(200, request("GET", "/rooms/ABCDEF/queue", uid="bob")[0])
         self.assertEqual(401, request("GET", "/rooms/ABCDEF/queue", uid="charlie")[0])
+        self.assertEqual(200, request("PUT", "/rooms/ABCDEF/together/plans", {"at": 12345}, uid="alice")[0])
+        self.assertEqual(12345, request("GET", "/rooms/ABCDEF/together/plans/at", uid="bob")[1])
+        self.assertEqual(401, request("GET", "/rooms/ABCDEF/together", uid="charlie")[0])
         for path in ("presence/phone-a/session", "signals/phone-a/session/0"):
             self.assertEqual(200, request("PUT", "/rooms/ABCDEF/" + path, {"ts": 1}, uid="alice")[0])
             self.assertEqual(200, request("DELETE", "/rooms/ABCDEF/" + path, uid="alice")[0])

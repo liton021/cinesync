@@ -13,6 +13,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -69,7 +71,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.liton.cinesync.R
 import com.liton.cinesync.MainActivity
+import com.liton.cinesync.RoomSession
 import com.liton.cinesync.data.ChatWidth
+import com.liton.cinesync.data.WatchPreferences
+import com.liton.cinesync.sync.SyncUiState
+import com.liton.cinesync.sync.LIVE_REACTIONS
+import com.liton.cinesync.sync.signaling.TogetherState
 import com.liton.cinesync.sync.ChatReply
 import com.liton.cinesync.sync.QueueItem
 import com.liton.cinesync.sync.roomConnectionLabel
@@ -147,6 +154,13 @@ fun RoomScreen(
     onEnterPip: () -> Unit = {},
     inPictureInPicture: Boolean = false,
     onStopTyping: () -> Unit = {},
+    session: RoomSession? = null,
+    watchState: SyncUiState = SyncUiState(),
+    watch: WatchPreferences = WatchPreferences(),
+    onWatchChange: (WatchPreferences) -> Unit = {},
+    together: TogetherState = TogetherState(),
+    paired: Boolean = false,
+    showingShare: Boolean = false,
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -159,6 +173,16 @@ fun RoomScreen(
     var showQueue by rememberSaveable(roomCode) { mutableStateOf(false) }
     var roomMenuOpen by remember { mutableStateOf(false) }
     var chooseChatWidth by remember { mutableStateOf(false) }
+    var showOptions by remember { mutableStateOf(false) }
+    var showNight by remember { mutableStateOf(false) }
+    val toolsOpen = showOptions || showNight || showingShare
+    val engine = session?.engine
+    val onEdit: (suspend (String, String) -> Boolean)? = if (engine != null) engine::editChat else null
+    val onSticker: ((String, ChatReply?) -> Unit)? = if (engine != null) engine::sendSticker else null
+    val onLive: ((String, Boolean) -> Unit)? = if (engine != null && connectedForReactions(networkAvailable, connectionStatus)) engine::sendReaction else null
+    val tint = playerState.ambientRgb?.takeIf { watch.glow && !inPictureInPicture }
+    val ambient by animateColorAsState(tint?.let { Color(it or 0xff000000.toInt()) } ?: Color.Transparent,
+        animationSpec = tween(700), label = "Ambient movie light")
     var chatResumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, _ ->
@@ -203,7 +227,7 @@ fun RoomScreen(
     // The page's own fullscreen player (its fullscreen button, not ours).
     var siteFullscreen by remember { mutableStateOf(webView.isShowingSiteFullscreen()) }
     val chatVisible = !inPictureInPicture && !siteFullscreen && (!fullscreen || chatOpen)
-    val readEnabled = chatResumed && !inPictureInPicture && !confirmLeave && !showQueue && !chooseChatWidth && !roomMenuOpen
+    val readEnabled = chatResumed && !inPictureInPicture && !confirmLeave && !showQueue && !chooseChatWidth && !roomMenuOpen && !toolsOpen
     val connected = networkAvailable && connectionStatus == ConnectionStatus.CONNECTED
     val connectionLabel = if (!relayReady) "On this phone only" else roomConnectionLabel(connectionStatus, networkAvailable, partnerPresent, partnerName)
     LaunchedEffect(chatVisible, readEnabled) {
@@ -305,7 +329,7 @@ fun RoomScreen(
             val videoSize = when {
                 inPictureInPicture -> Modifier.fillMaxSize()
                 portrait -> Modifier.height(videoHeight).aspectRatio(16f / 9f)
-                railOpen && ScreenShape.canSplitChat(width, chatWidth) -> Modifier.fillMaxSize().absolutePadding(left = railWidth)
+                railOpen && watch.chatOpacity == 100 && ScreenShape.canSplitChat(width, chatWidth) -> Modifier.fillMaxSize().absolutePadding(left = railWidth)
                 else -> Modifier.fillMaxSize()
             }
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -332,7 +356,7 @@ fun RoomScreen(
                             unreadChatCount = if (fullscreen && !chatOpen) unreadChatCount else 0,
                             onShowChat = { chatOpen = true },
                             actionHint = actionHint,
-                            holdControls = roomMenuOpen || showQueue || chooseChatWidth || confirmLeave,
+                            holdControls = roomMenuOpen || showQueue || chooseChatWidth || confirmLeave || toolsOpen,
                         ) { keepVisible ->
                             RoomHeader(
                                 roomCode = roomCode, copied = copied, fullscreen = fullscreen, chatOpen = chatOpen,
@@ -350,6 +374,9 @@ fun RoomScreen(
                                 queueCount = queueItems.size,
                                 onQueue = { keepVisible(); showQueue = true },
                                 onChatWidth = { chooseChatWidth = true },
+                                onPictureOptions = { showOptions = true },
+                                onMovieNight = if (session != null) ({ showNight = true }) else null,
+                                onLive = if (partnerPresent && fullscreen) onLive else null,
                                 canEnterPip = canEnterPip && hasContent,
                                 onEnterPip = onEnterPip,
                                 menuOpen = roomMenuOpen, onMenuOpenChange = { roomMenuOpen = it },
@@ -357,6 +384,7 @@ fun RoomScreen(
                                 onToggleChat = { keepVisible(); chatOpen = !chatOpen },
                             )
                         }
+                        if (engine != null) MomentOverlay(watchState, engine)
                     }
                 }
                 if (portrait) {
@@ -368,6 +396,8 @@ fun RoomScreen(
                         readEnabled = readEnabled && connected,
                         onMessagesVisible = onMessagesVisible, onAtLatest = onChatRead,
                         onSendReply = onSendReply, onReact = onReact,
+                        onEdit = onEdit, onSticker = onSticker, onLive = onLive, lowData = watch.lowData,
+                        ambient = if (tint == null) null else ambient,
                         modifier = Modifier.weight(1f), partnerPresent = partnerPresent,
                     )
                 }
@@ -381,6 +411,8 @@ fun RoomScreen(
                     readEnabled = readEnabled && connected,
                     onMessagesVisible = onMessagesVisible, onAtLatest = onChatRead,
                     onSendReply = onSendReply, onReact = onReact,
+                    onEdit = onEdit, onSticker = onSticker, onLive = onLive, lowData = watch.lowData,
+                    opacity = watch.chatOpacity / 100f,
                     shape = AbsoluteRoundedCornerShape(topRight = 16.dp, bottomRight = 16.dp),
                     modifier = Modifier.align(AbsoluteAlignment.CenterLeft).width(railWidth).fillMaxHeight()
                         .absoluteOffset(x = rail - railWidth).displayCutoutPadding(),
@@ -392,6 +424,10 @@ fun RoomScreen(
     if (showQueue && !inPictureInPicture) RoomQueueSheet(queueItems, queueBusy, connected,
         onDismiss = { showQueue = false }, onAdd = onAddToQueue, onRemove = onRemoveFromQueue,
         onPlay = { onPlayQueued(it); showQueue = false }, errorText = queueError)
+
+    if (showOptions && !inPictureInPicture) PlayerOptions(playerState, watch, onWatchChange,
+        select = { engine?.selectQuality(it) }, close = { showOptions = false })
+    if (showNight && session != null && !inPictureInPicture) TogetherSheet(session, watchState, together, paired) { showNight = false }
 
     if (chooseChatWidth && !inPictureInPicture) AlertDialog(
         onDismissRequest = { chooseChatWidth = false }, title = { Text("Landscape chat width") },
@@ -439,6 +475,9 @@ private fun RoomHeader(
     queueCount: Int,
     onQueue: () -> Unit,
     onChatWidth: () -> Unit,
+    onPictureOptions: () -> Unit,
+    onMovieNight: (() -> Unit)?,
+    onLive: ((String, Boolean) -> Unit)?,
     canEnterPip: Boolean,
     onEnterPip: () -> Unit,
     menuOpen: Boolean,
@@ -511,6 +550,13 @@ private fun RoomHeader(
                     leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, null) }, onClick = { onMenuOpenChange(false); onQueue() })
                 DropdownMenuItem(text = { Text("Landscape chat width") },
                     leadingIcon = { Icon(Icons.Rounded.ViewSidebar, null) }, onClick = { onMenuOpenChange(false); onChatWidth() })
+                DropdownMenuItem(text = { Text("Picture & data") }, onClick = { onMenuOpenChange(false); onPictureOptions() })
+                if (onMovieNight != null) DropdownMenuItem(text = { Text("Movie night") },
+                    onClick = { onMenuOpenChange(false); onMovieNight() })
+                if (onLive != null) Row {
+                    LIVE_REACTIONS.forEach { emoji -> IconButton(onClick = { onMenuOpenChange(false); onLive(emoji, emoji == "❤️") },
+                        modifier = Modifier.semantics { contentDescription = "Float $emoji" }) { Text(emoji, style = CineType.H2) } }
+                }
                 if (canEnterPip) DropdownMenuItem(text = { Text("Picture-in-Picture") },
                     leadingIcon = { Icon(Icons.Rounded.PictureInPictureAlt, null) }, onClick = { onMenuOpenChange(false); onEnterPip() })
                 if (relayReady) DropdownMenuItem(text = { Text("Share room code") },
@@ -605,7 +651,9 @@ private fun PlayerControls(
             touching = false
         }
     } else Modifier)) {
-        if (hasContent) TouchBlocker { if (!scrubbing) visible = !visible }
+        if (hasContent) TouchBlocker(onSeek = { delta -> if (!scrubbing && player.hooked && player.durationMs > 0L) {
+            keepVisible(); onSeekBy(delta)
+        } }) { if (!scrubbing) visible = !visible }
         AnimatedVisibility(
             visible = visible, enter = fadeIn(tween(150)), exit = fadeOut(tween(220)),
             modifier = Modifier.matchParentSize(),
@@ -649,6 +697,7 @@ private fun PlayerControls(
                     } else {
                         PlaybackTimeline(
                             positionMs = player.positionMs, durationMs = player.durationMs,
+                            rate = player.rate,
                             onSeekTo = onSeekTo, fullscreen = fullscreen,
                             onToggleFullscreen = { keepVisible(); onToggleFullscreen() },
                             onScrubbing = { active -> scrubbing = active; keepVisible() },
@@ -704,48 +753,27 @@ private fun BoxScope.ChooseVideo(wide: Boolean, onChoose: () -> Unit, onRotate: 
  * When [onTap] is supplied, a short press without movement reports a tap.
  */
 @Composable
-private fun TouchBlocker(onTap: (() -> Unit)? = null) {
+private fun TouchBlocker(onSeek: (Long) -> Unit, onTap: () -> Unit) {
     val currentTap by rememberUpdatedState(onTap)
+    val currentSeek by rememberUpdatedState(onSeek)
     Box(
         modifier = Modifier
             .fillMaxSize()
             .semantics {
                 contentDescription = "Video surface"
-                if (onTap != null) onClick(label = "Toggle playback controls") { onTap(); true }
+                onClick(label = "Toggle playback controls") { onTap(); true }
             }
             .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val down = awaitPointerEvent(PointerEventPass.Initial)
-                        val downChange = down.changes.firstOrNull() ?: continue
-                        // A gesture that began before this handler was attached
-                        // can surface here already lifted; ignore it.
-                        if (!downChange.pressed) {
-                            down.changes.forEach { it.consume() }
-                            continue
-                        }
-                        val start = downChange.position
-                        val startTime = System.currentTimeMillis()
-                        down.changes.forEach { it.consume() }
-
-                        var moved = false
-                        while (true) {
-                            val next = awaitPointerEvent(PointerEventPass.Initial)
-                            next.changes.forEach { it.consume() }
-                            val change = next.changes.firstOrNull { it.id == downChange.id } ?: break
-                            if (!change.pressed) break
-                            if ((change.position - start).getDistance() > viewConfiguration.touchSlop) {
-                                moved = true
-                            }
-                        }
-                        if (!moved && System.currentTimeMillis() - startTime < TAP_MAX_MS) {
-                            currentTap?.invoke()
-                        }
+                detectTapGestures(onTap = { currentTap() }, onDoubleTap = { point ->
+                    when {
+                        point.x < size.width * .42f -> currentSeek(-10_000L)
+                        point.x > size.width * .58f -> currentSeek(10_000L)
+                        else -> currentTap()
                     }
-                }
+                })
             },
     )
 }
 
 
-private const val TAP_MAX_MS = 400L
+private fun connectedForReactions(online: Boolean, status: ConnectionStatus) = online && status == ConnectionStatus.CONNECTED

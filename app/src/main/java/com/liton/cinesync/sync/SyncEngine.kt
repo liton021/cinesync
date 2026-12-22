@@ -104,6 +104,8 @@ class SyncEngine(
     private var lastRate = 1f
     private var pendingNudge = false
     private var lastPeerReportAtMs: Long? = null
+    private var partnerPlayingAt: Long? = null
+    internal fun partnerPlaying() = partnerPlayingAt?.let { now() - it in 0..SyncConstants.PRESENCE_TIMEOUT_MS } == true
     private var partnerStallAtMs: Long? = null
     private var heartbeatJob: Job? = null
     private var clockJob: Job? = null
@@ -330,6 +332,7 @@ class SyncEngine(
         moments.resetMedia()
         manualSyncRequested = false
         lastPeerReportAtMs = null
+        partnerPlayingAt = null
         clearPartnerWait()
         lastLocalControlAt = null
         lastPositionAtMs = null
@@ -1081,6 +1084,7 @@ class SyncEngine(
         val receivedAt = now()
         val sentAt = localSendTime(msg, receivedAt)
         val p = msg.payload
+        partnerPlayingAt = receivedAt.takeIf { p.playing == true && p.stalled != true }
         if (awaitingLiveState && _state.value.roomRole == RoomRole.Guest && p.pos != null && p.playing != null) {
             val playing = p.playing
             val target = (p.pos + if (playing) receivedAt - sentAt else 0L).coerceAtLeast(0L)

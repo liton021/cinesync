@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.liton.cinesync.sync.QueueItem
 import com.liton.cinesync.sync.QUEUE_LIMIT
 import com.liton.cinesync.sync.validVideoUrl
+import com.liton.cinesync.sync.randomQueueItem
 import com.liton.cinesync.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -27,6 +28,13 @@ fun RoomQueueSheet(items: List<QueueItem>, busy: Boolean, connected: Boolean,
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf<String?>(null) }
+    var picked by remember { mutableStateOf<QueueItem?>(null) }
+    picked?.takeIf { it in items }?.let { film ->
+        AlertDialog(onDismissRequest = { picked = null }, title = { Text("Tonight’s pick") },
+            text = { Text(film.title.ifBlank { film.url }) },
+            confirmButton = { TextButton(enabled = connected && !busy, onClick = { picked = null; onPlay(film.id) }) { Text("Watch together") } },
+            dismissButton = { TextButton(onClick = { picked = null }) { Text("Cancel") } })
+    }
     LaunchedEffect(items) {
         if (adding != null && items.any { it.url == adding }) { url = ""; title = ""; adding = null }
     }
@@ -47,9 +55,12 @@ fun RoomQueueSheet(items: List<QueueItem>, busy: Boolean, connected: Boolean,
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(value = title, onValueChange = { title = it.take(120) }, label = { Text("Title (optional)") },
                 singleLine = true, modifier = Modifier.fillMaxWidth())
-            TextButton(onClick = { adding = url.trim(); onAdd(url, title) }, enabled = connected && !busy &&
-                items.size < QUEUE_LIMIT && validVideoUrl(url.trim()), modifier = Modifier.align(Alignment.End)) {
-                Text(if (busy) "Updating…" else "Add to queue")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(enabled = items.isNotEmpty() && !busy, onClick = { picked = randomQueueItem(items) }) { Text("Pick at random") }
+                TextButton(onClick = { adding = url.trim(); onAdd(url, title) }, enabled = connected && !busy &&
+                    items.size < QUEUE_LIMIT && validVideoUrl(url.trim())) {
+                    Text(if (busy) "Updating…" else "Add to queue")
+                }
             }
             if (!connected) Text("Reconnect to change the queue.", style = CineType.Caption, color = Amber)
             if (errorText != null) Text(errorText, style = CineType.Caption, color = Coral)

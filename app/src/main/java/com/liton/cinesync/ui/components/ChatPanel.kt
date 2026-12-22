@@ -5,6 +5,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -22,6 +25,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
@@ -37,6 +43,14 @@ import com.liton.cinesync.sync.*
 import com.liton.cinesync.ui.theme.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun ChatPanel(
@@ -56,11 +70,23 @@ fun ChatPanel(
     onAtLatest: () -> Unit = {},
     onSendReply: ((String, ChatReply?) -> Unit)? = null,
     onReact: (String, String) -> Unit = { _, _ -> },
+    onEdit: (suspend (String, String) -> Boolean)? = null,
+    onSticker: ((String, ChatReply?) -> Unit)? = null,
+    onLive: ((String, Boolean) -> Unit)? = null,
+    opacity: Float = 1f,
+    lowData: Boolean = false,
+    ambient: androidx.compose.ui.graphics.Color? = null,
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf<ChatMessage?>(null) }
     var reply by remember { mutableStateOf<ChatReply?>(null) }
+    var editing by remember { mutableStateOf<ChatMessage?>(null) }
+    var stickers by remember { mutableStateOf(false) }
+    var live by remember { mutableStateOf(false) }
+    fun quote(message: ChatMessage) {
+        reply = ChatReply(message.id, message.text.take(160), if (message.mine) "You" else message.senderName ?: "Partner")
+    }
     var knownIds by remember { mutableStateOf(messages.map { it.id }.toSet()) }
     var unreadBelow by remember { mutableStateOf(emptySet<String>()) }
     val atLatest by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 32 } }
@@ -74,8 +100,8 @@ fun ChatPanel(
         if (messages.lastOrNull()?.mine == true || atLatest) list.scrollToItem(0)
         else unreadBelow = unreadBelow + incoming
     }
-    LaunchedEffect(list, messages, readEnabled, selected) {
-        if (!readEnabled || selected != null) return@LaunchedEffect
+    LaunchedEffect(list, messages, readEnabled, selected, editing, stickers) {
+        if (!readEnabled || selected != null || editing != null || stickers) return@LaunchedEffect
         snapshotFlow {
             list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() to atLatest
         }.distinctUntilChanged().collect { (visible, latest) ->
@@ -85,8 +111,10 @@ fun ChatPanel(
     }
     LaunchedEffect(reply?.id) { if (reply != null) focus.requestFocus() }
 
-    BoxWithConstraints(modifier.fillMaxWidth().clip(shape).background(InkRaised)) {
+    BoxWithConstraints(modifier.fillMaxWidth().clip(shape).background(InkRaised.copy(alpha = opacity))) {
         val short = maxHeight < 190.dp
+        if (ambient != null) Box(Modifier.fillMaxWidth().height(86.dp).background(
+            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ambient.copy(alpha = .65f), androidx.compose.ui.graphics.Color.Transparent))))
         Column(Modifier.fillMaxSize()) {
             if (!short) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 18.dp, end = 6.dp),
@@ -97,6 +125,22 @@ fun ChatPanel(
                         Text("Room chat", style = CineType.Label, color = TextPrimary)
                         if (partnerTyping) Text("${partnerName ?: "Partner"} is typing…", style = CineType.Caption,
                             color = Mint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (onLive != null) {
+                        Box {
+                            IconButton(enabled = partnerPresent, onClick = { live = true }) {
+                                Icon(Icons.Rounded.AddReaction, "Live reactions", tint = if (partnerPresent) Lilac else TextDisabled)
+                            }
+                            DropdownMenu(expanded = live, onDismissRequest = { live = false }) {
+                                Row { LIVE_REACTIONS.forEach { emoji ->
+                                    IconButton(onClick = { onLive(emoji, false); live = false },
+                                        modifier = Modifier.semantics { contentDescription = "Float $emoji" }) { Text(emoji, style = CineType.H2) }
+                                } }
+                            }
+                        }
+                        IconButton(enabled = partnerPresent, onClick = { onLive("❤️", true) }) {
+                            Icon(Icons.Rounded.Favorite, "Send a heart", tint = if (partnerPresent) Coral else TextDisabled)
+                        }
                     }
                     if (onClose != null) IconButton(onClick = onClose) {
                         Icon(Icons.Rounded.Close, "Close chat", tint = TextSecondary)
@@ -116,7 +160,7 @@ fun ChatPanel(
                         itemsIndexed(messages.asReversed(), key = { _, message -> message.id }) { index, message ->
                             val previous = messages.getOrNull(messages.lastIndex - index - 1)
                             val newGroup = previous?.id?.substringBefore(':') != message.id.substringBefore(':')
-                            MessageBubble(message, newGroup, onRetry, { selected = message }, onReact) { id ->
+                            MessageBubble(message, newGroup, onRetry, { selected = message }, onReact, { quote(message) }, lowData) { id ->
                                 val original = messages.indexOfFirst { it.id == id }
                                 if (original >= 0) scope.launch { list.animateScrollToItem(messages.lastIndex - original) }
                             }
@@ -148,13 +192,13 @@ fun ChatPanel(
             Composer(draft, onDraftChange, { text ->
                 if (onSendReply != null) onSendReply(text, reply) else onSend(text)
                 reply = null
-            }, short, focus)
+            }, short, focus, if (onSticker != null) ({ stickers = true }) else null)
         }
     }
     selected?.let { message ->
         AlertDialog(onDismissRequest = { selected = null }, title = { Text("Message") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(message.text, maxLines = 3, overflow = TextOverflow.Ellipsis, style = CineType.Body)
                     Spacer(Modifier.height(16.dp))
                     CHAT_REACTIONS.chunked(3).forEach { row ->
@@ -167,19 +211,51 @@ fun ChatPanel(
                             }
                         }
                     }
+                    if (onEdit != null && message.mine && message.sticker == null &&
+                        message.delivery !in setOf(ChatDelivery.FAILED, ChatDelivery.SENDING)) {
+                        TextButton(onClick = { editing = message; selected = null }) { Text("Edit message") }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = {
-                reply = ChatReply(message.id, message.text.take(160), if (message.mine) "You" else message.senderName ?: "Partner")
+                quote(message)
                 selected = null
             }) { Text("Reply") } },
             dismissButton = { TextButton(onClick = { selected = null }) { Text("Close") } })
+    }
+    editing?.let { line ->
+        var value by remember(line.id) { mutableStateOf(line.text) }
+        var busy by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
+        AlertDialog(onDismissRequest = { if (!busy) editing = null }, title = { Text("Edit message") }, text = {
+            Column {
+                OutlinedTextField(value, { value = it.take(CHAT_TEXT_LIMIT); failed = false }, maxLines = 5, enabled = !busy)
+                if (failed) Text("Could not save. Check the connection and retry.", color = Coral)
+            }
+        }, confirmButton = { TextButton(enabled = !busy && value.isNotBlank(), onClick = {
+            busy = true
+            scope.launch {
+                if (onEdit?.invoke(line.id, value) == true) editing = null else failed = true
+                busy = false
+            }
+        }) { Text(if (busy) "Saving…" else "Save edit") } },
+            dismissButton = { TextButton(onClick = { editing = null }, enabled = !busy) { Text("Cancel") } })
+    }
+    if (stickers) FormSheet("Movie stickers", { stickers = false }) {
+        Text("For a GIF, paste a direct Tenor or GIPHY link in chat.", color = TextSecondary, style = CineType.Caption)
+        CHAT_STICKERS.keys.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                row.forEach { key ->
+                    TextButton(onClick = { onSticker?.invoke(key, reply); reply = null; stickers = false }) { Sticker(key) }
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun Composer(draft: String, onDraftChange: (String) -> Unit, onSend: (String) -> Unit,
-    short: Boolean, focus: FocusRequester) {
+    short: Boolean, focus: FocusRequester, stickers: (() -> Unit)?) {
     val enabled = draft.isNotBlank()
     var expanded by remember { mutableStateOf(false) }
     val fill by animateColorAsState(if (enabled) Violet else InkBorder, label = "Send availability")
@@ -198,6 +274,7 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, onSend: (St
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (short) 6.dp else 12.dp),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            if (stickers != null) IconButton(onClick = stickers) { Icon(Icons.Rounded.EmojiEmotions, "Stickers", tint = Lilac) }
             BasicTextField(value = draft, onValueChange = { onDraftChange(it.take(CHAT_TEXT_LIMIT)) },
                 modifier = Modifier.weight(1f).focusRequester(focus).background(InkCard, RoundedCornerShape(24.dp)),
                 maxLines = if (expanded) 8 else if (short) 2 else 4,
@@ -222,15 +299,27 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, onSend: (St
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (String) -> Unit,
-    onActions: () -> Unit, onReact: (String, String) -> Unit, onQuote: (String) -> Unit) {
+    onActions: () -> Unit, onReact: (String, String) -> Unit, onReply: () -> Unit, lowData: Boolean, onQuote: (String) -> Unit) {
     val mine = message.mine
+    var drag by remember(message.id) { mutableFloatStateOf(0f) }
+    val threshold = with(LocalDensity.current) { 48.dp.toPx() }
+    val reply by rememberUpdatedState(onReply)
     Column(Modifier.fillMaxWidth().padding(start = if (mine) 40.dp else 0.dp, end = if (mine) 0.dp else 40.dp),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
         if (!mine && newGroup && message.senderName != null) Text(message.senderName,
             Modifier.padding(start = 6.dp, top = 5.dp, bottom = 4.dp), style = CineType.Caption, color = Violet,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Surface(color = if (mine) Violet else InkCard,
-            modifier = Modifier.combinedClickable(onClick = {}, onLongClickLabel = "Reply or react", onLongClick = onActions),
+            modifier = Modifier.offset { androidx.compose.ui.unit.IntOffset(drag.roundToInt(), 0) }
+                .pointerInput(message.id, threshold) {
+                    detectHorizontalDragGestures(onDragCancel = { drag = 0f }, onDragEnd = {
+                        if (abs(drag) >= threshold) reply()
+                        drag = 0f
+                    }) { change, dx ->
+                        change.consume()
+                        drag = (drag + dx).coerceIn(-threshold * 1.4f, threshold * 1.4f)
+                    }
+                }.combinedClickable(onClick = {}, onLongClickLabel = "Reply or react", onLongClick = onActions),
             shape = RoundedCornerShape(18.dp, 18.dp, if (mine) 5.dp else 18.dp, if (mine) 18.dp else 5.dp)) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
                 message.reply?.let { quoted ->
@@ -242,7 +331,13 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (Str
                     }
                     Spacer(Modifier.height(5.dp))
                 }
-                Text(message.text, style = CineType.Body, color = if (mine) Ink else TextPrimary)
+                val ink = if (mine) Ink else TextPrimary
+                when {
+                    message.sticker != null -> Sticker(message.sticker, ink)
+                    message.gifUrl != null -> SharedGif(message.gifUrl, lowData, ink)
+                    else -> Text(message.text, style = CineType.Body, color = ink)
+                }
+                if (message.edited) Text("Edited", style = CineType.Caption, color = ink.copy(alpha = .78f))
             }
         }
         if (message.reactions.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -266,4 +361,39 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (Str
                 else -> TextSecondary
             })
     }
+}
+
+@Composable
+private fun Sticker(key: String, ink: androidx.compose.ui.graphics.Color = Lilac) {
+    val label = CHAT_STICKERS[key] ?: return
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label.substringBefore(' '), style = CineType.Display)
+        Text(label.substringAfter(' '), style = CineType.Caption, color = ink)
+    }
+}
+
+@Composable
+private fun SharedGif(url: String, lowData: Boolean, ink: androidx.compose.ui.graphics.Color) {
+    val context = LocalContext.current.applicationContext
+    var load by remember(url, lowData) { mutableStateOf(!lowData) }
+    var failed by remember(url) { mutableStateOf(false) }
+    if (!load || failed) {
+        Text(if (failed) "GIF unavailable · Retry" else "Load GIF", color = ink,
+            modifier = Modifier.clickable { failed = false; load = true }.padding(10.dp))
+        return
+    }
+    val loader = remember(context) { GifImages.loader(context) }
+    val request = remember(url) { ImageRequest.Builder(context).data(url).size(480, 360)
+        .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED).build() }
+    AsyncImage(model = request, imageLoader = loader, contentDescription = "Shared GIF",
+        modifier = Modifier.widthIn(max = 200.dp).height(136.dp), onError = { failed = true })
+}
+
+private object GifImages {
+    private var instance: ImageLoader? = null
+    fun loader(context: android.content.Context): ImageLoader = instance ?: ImageLoader.Builder(context)
+        .okHttpClient { okhttp3.OkHttpClient.Builder().followRedirects(false).build() }
+        .components {
+            if (android.os.Build.VERSION.SDK_INT >= 28) add(ImageDecoderDecoder.Factory()) else add(GifDecoder.Factory())
+        }.build().also { instance = it }
 }

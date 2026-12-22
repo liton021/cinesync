@@ -11,14 +11,17 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.liton.cinesync.sync.*
 import kotlinx.coroutines.*
+import java.util.UUID
 
 /** Keeps only the current room alive; it never creates a room after process death. */
 class RoomService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var started = false
+    private val replyToken = UUID.randomUUID().toString()
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -46,11 +49,21 @@ class RoomService : Service() {
                     if (notice != null && notice.id != lastNotice) {
                         lastNotice = notice.id
                         if (!session.appVisible && session.chatNotifications && notificationsAllowed(this@RoomService)) {
+                            session.replyToken = replyToken
+                            val target = Intent(this@RoomService, ReplyReceiver::class.java)
+                                .setAction(replyToken).putExtra("room", state.roomCode).putExtra("message", notice.id)
+                            val flags = PendingIntent.FLAG_CANCEL_CURRENT or
+                                (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                            val reply = NotificationCompat.Action.Builder(R.drawable.ic_notification, "Reply",
+                                PendingIntent.getBroadcast(this@RoomService, 40, target, flags))
+                                .addRemoteInput(RemoteInput.Builder("reply").setLabel("Message").build())
+                                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
                             manager.notify(CHAT_NOTIFICATION, NotificationCompat.Builder(this@RoomService, CHAT_CHANNEL)
                                 .setSmallIcon(R.drawable.ic_notification)
                                 .setContentTitle(notice.name).setContentText(notice.text.take(200))
                                 .setStyle(NotificationCompat.BigTextStyle().bigText(notice.text.take(1000)))
                                 .setContentIntent(openRoomIntent(this@RoomService)).setAutoCancel(true)
+                                .addAction(reply)
                                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                                 .setCategory(NotificationCompat.CATEGORY_MESSAGE).build())
                         }
@@ -83,6 +96,20 @@ class RoomService : Service() {
             Intent(context, MainActivity::class.java).setAction("com.liton.cinesync.OPEN_ROOM")
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+}
+
+class ReplyReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val session = RoomSession.current ?: return
+        val s = session.engine.state.value
+        if (s.roomCode == null || s.roomCode != intent.getStringExtra("room") || session.replyToken == null ||
+            intent.action != session.replyToken || s.chatNotice?.id != intent.getStringExtra("message")) return
+        val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence("reply")?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        session.replyToken = null
+        session.engine.sendChat(text)
+        RoomService.clearChatNotification(context)
     }
 }
 

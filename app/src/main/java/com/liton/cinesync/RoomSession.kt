@@ -10,14 +10,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.liton.cinesync.data.Profile
+import com.liton.cinesync.data.PairedRoom
+import com.liton.cinesync.data.ContinueFilm
 import com.liton.cinesync.data.SettingsRepository
 import com.liton.cinesync.sync.*
 import com.liton.cinesync.sync.signaling.FirebaseConfig
 import com.liton.cinesync.sync.signaling.FirebaseRoomTransport
 import com.liton.cinesync.sync.signaling.RoomTransport
+import com.liton.cinesync.sync.signaling.RoomRole
+import com.liton.cinesync.sync.signaling.FirebaseBackend
+import com.liton.cinesync.sync.signaling.TogetherStore
+import com.liton.cinesync.sync.signaling.TogetherState
+import com.liton.cinesync.sync.signaling.WatchMemory
 import com.liton.cinesync.ui.LocalRoomTransport
 import com.liton.cinesync.web.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 
 /** A room outlives an Activity: the service and UI observe the same engine and player. */
 class RoomSession private constructor(context: Context, profile: Profile, transport: RoomTransport? = null) {
@@ -28,6 +36,13 @@ class RoomSession private constructor(context: Context, profile: Profile, transp
     val player = PlayerWebView(app).apply { loadBlank() }
     val browser = PlayerWebView(app).apply { loadBlank() }
     private var displayName = profile.name.ifBlank { "Movie fan" }
+    private val shared = if (transport == null && relayConfigured) TogetherStore(profile.participantId) {
+        FirebaseBackend.database(app)
+    } else null
+    private val visible = MutableStateFlow(true)
+    private val _together = MutableStateFlow(TogetherState())
+    val together = _together.asStateFlow()
+    internal var replyToken: String? = null
     val engine = SyncEngine(player,
         transport ?: if (relayConfigured) FirebaseRoomTransport(app, profile.participantId, { displayName }) else LocalRoomTransport(),
         scope, profile.participantId, displayName)
@@ -40,6 +55,11 @@ class RoomSession private constructor(context: Context, profile: Profile, transp
 
     init {
         player.onRendererLost = engine::rendererLost
+        browser.onVisited = { url, name -> scope.launch { settings.rememberPage(url, name) } }
+        scope.launch {
+            settings.watchPreferences.distinctUntilChanged().collect { player.setWatchOptions(it.lowData, it.glow) }
+        }
+        observeMovies()
         player.setAgentListener(object : AgentEventListener {
             override fun onPlayerState(state: PlayerState) = engine.setPlayerState(state)
             override fun onAgentReady(hooks: Int) = Unit
@@ -85,17 +105,90 @@ class RoomSession private constructor(context: Context, profile: Profile, transp
         networkCleanup = { connectivity.unregisterNetworkCallback(callback) }
     }
 
+    private fun observeMovies() {
+        scope.launch {
+            engine.state.map { it.roomCode to it.contentUrl }.distinctUntilChanged().collectLatest { (code, url) ->
+                if (code == null || url == null) return@collectLatest
+                val started = System.currentTimeMillis()
+                val key = "${started}_${java.util.UUID.randomUUID()}"
+                var film: ContinueFilm? = null
+                var seconds = 0L
+                fun flush() {
+                    val current = film ?: return
+                    val record = WatchMemory(current.title, started, seconds)
+                    scope.launch { settings.saveProgress(current) }
+                    if (seconds >= 10 && shared != null) scope.launch {
+                        runCatching { shared.remember(code, key, record) }
+                            .onFailure { if (engine.state.value.roomCode == code) engine.showMessage("Could not save this moment.") }
+                    }
+                }
+                try {
+                    while (isActive) {
+                        delay(1000)
+                        val s = engine.state.value
+                        val p = s.localPlayer
+                        if (s.roomCode != code || s.contentUrl != url || !p.hooked || p.durationMs <= 0) continue
+                        val host = s.roomRole == RoomRole.Host
+                        val title = p.title?.takeIf { it.isNotBlank() } ?: android.net.Uri.parse(url).host.orEmpty()
+                        val next = ContinueFilm(code, host, title, p.positionMs, p.durationMs)
+                        if (film != next && (p.paused || film == null || p.ended)) scope.launch { settings.saveProgress(next) }
+                        film = next
+                        if (host && s.onlineTogether && !p.paused && !p.stalled && !s.waitingForPartner && engine.partnerPlaying()) {
+                            seconds++
+                            if (seconds == 10L || seconds % 30 == 0L) flush()
+                        }
+                        if (!p.paused && p.positionMs % 10_000 < 1_000L) settings.saveProgress(next)
+                    }
+                } finally { flush() }
+            }
+        }
+        val remote = shared ?: return
+        scope.launch {
+            combine(engine.state.map { it.roomCode }.distinctUntilChanged(), settings.pairedRoom, visible) { active, pair, shown ->
+                active ?: pair?.code?.takeIf { shown }
+            }.distinctUntilChanged().collectLatest { code ->
+                _together.value = TogetherState()
+                if (code == null) return@collectLatest
+                try {
+                    remote.observe(code).collect { snapshot ->
+                        _together.value = snapshot
+                        MovieReminder.sync(app, code, snapshot.schedule)
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { _together.value = TogetherState(code, error = true) }
+            }
+        }
+    }
+
+    fun keepRoom(keep: Boolean) {
+        val state = engine.state.value
+        val code = state.roomCode ?: return
+        if (keep && !state.onlineTogether) return
+        scope.launch { settings.pair(if (keep) PairedRoom(code, state.roomRole == RoomRole.Host, state.partnerName ?: "Partner") else null) }
+    }
+
+    suspend fun sendInvite(code: String): Boolean = runCatching {
+        checkNotNull(shared).invite(code, displayName)
+    }.isSuccess
+
+    suspend fun scheduleMovie(code: String, time: Long?): Boolean = runCatching {
+        checkNotNull(shared).schedule(code, time)
+        MovieReminder.sync(app, code, time)
+    }.isSuccess
+
     fun startBackgroundConnection() {
         ContextCompat.startForegroundService(app, Intent(app, RoomService::class.java))
     }
 
     fun setVisible(visible: Boolean) {
         appVisible = visible
+        this.visible.value = visible
         if (!visible) { engine.checkpoint(); engine.setTyping(false) }
         else RoomService.clearChatNotification(app)
     }
 
     fun leave() {
+        replyToken = null
         engine.leave()
         player.exitSiteFullscreen()
         player.loadBlank()

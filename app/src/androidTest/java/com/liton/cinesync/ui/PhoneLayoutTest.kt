@@ -201,6 +201,15 @@ class PhoneLayoutTest {
         // A paused video should also leave the picture unobstructed after idle.
         compose.mainClock.advanceTimeBy(3_300)
         compose.onNodeWithContentDescription("Play").assertDoesNotExist()
+        val beforeDoubleTap = position
+        compose.onNodeWithContentDescription("Video surface").performTouchInput { doubleClick(androidx.compose.ui.geometry.Offset(width * .85f, height * .5f)) }
+        compose.runOnIdle { assertEquals(beforeDoubleTap + 10_000, position); assertEquals(0, toggles) }
+        compose.mainClock.advanceTimeBy(3_300)
+        compose.onNodeWithContentDescription("Video surface").performTouchInput { doubleClick(androidx.compose.ui.geometry.Offset(width * .15f, height * .5f)) }
+        compose.runOnIdle { assertEquals(beforeDoubleTap, position) }
+        compose.onNodeWithText("1:41:25").performClick()
+        compose.onNodeWithText("Ends around", substring = true).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(3_300)
         compose.onNodeWithContentDescription("Open browser").assertDoesNotExist()
         compose.onNodeWithText("Leave").assertDoesNotExist()
         compose.onNodeWithText("Room chat").assertIsDisplayed()

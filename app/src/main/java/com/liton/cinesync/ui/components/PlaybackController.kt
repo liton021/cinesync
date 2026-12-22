@@ -3,6 +3,7 @@ package com.liton.cinesync.ui.components
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -20,6 +21,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.liton.cinesync.ui.theme.*
 import kotlin.math.roundToLong
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun TransportButtons(
@@ -70,18 +73,32 @@ internal fun PlaybackTimeline(
     fullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
+    rate: Float = 1f,
 ) {
     var preview by remember(durationMs) { mutableStateOf<Float?>(null) }
+    var remaining by remember { mutableStateOf(false) }
     val shown = preview?.let { (it.toDouble() * durationMs).roundToLong() } ?: positionMs
     val progress = if (durationMs > 0L) (shown.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val left = (durationMs - shown).coerceAtLeast(0L)
+    val finish = LocalTime.now().plusSeconds((left / 1000 / rate.coerceIn(.25f, 3f)).toLong())
+        .format(DateTimeFormatter.ofPattern("h:mm a"))
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(modifier.fillMaxWidth()) {
+        if (remaining && preview == null && durationMs > 0L) Text("${playTime(left)} left · Ends around $finish",
+            Modifier.align(Alignment.TopCenter).offset(y = (-12).dp).background(Color.Black.copy(.78f), CircleShape).padding(horizontal = 10.dp),
+            style = CineType.Caption, color = TextPrimary, maxLines = 1)
         Row(
-            modifier.fillMaxWidth().padding(start = if (fullscreen) 20.dp else 8.dp, end = 0.dp),
+            Modifier.fillMaxWidth().padding(start = if (fullscreen) 20.dp else 8.dp, end = 0.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 10.dp else 6.dp),
         ) {
             Text(playTime(shown), style = CineType.Caption, color = TextPrimary, maxLines = 1)
             if (durationMs > 0L) {
+                BoxWithConstraints(Modifier.weight(1f).height(48.dp)) {
+                if (preview != null) Text(playTime(shown),
+                    Modifier.offset(x = (maxWidth - 68.dp).coerceAtLeast(0.dp) * progress, y = (-14).dp)
+                        .background(Lilac, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = CineType.Label, color = Ink, maxLines = 1)
                 Slider(
                     value = progress,
                     onValueChange = {
@@ -93,7 +110,7 @@ internal fun PlaybackTimeline(
                         preview = null
                         onScrubbing(false)
                     },
-                    modifier = Modifier.weight(1f).height(48.dp).semantics { contentDescription = "Video position" },
+                    modifier = Modifier.fillMaxWidth().height(48.dp).semantics { contentDescription = "Video position" },
                     thumb = { Box(Modifier.size(if (preview == null) 13.dp else 18.dp).background(TextPrimary, CircleShape)) },
                     track = {
                         Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(.32f))) {
@@ -101,7 +118,10 @@ internal fun PlaybackTimeline(
                         }
                     },
                 )
-                Text(playTime(durationMs), style = CineType.Caption, color = TextPrimary, maxLines = 1)
+                }
+                Text(if (remaining) "−${playTime(left)}" else playTime(durationMs),
+                    Modifier.clickable(onClickLabel = "Toggle remaining time") { remaining = !remaining }
+                        .padding(vertical = 12.dp), style = CineType.Caption, color = TextPrimary, maxLines = 1)
             } else Spacer(Modifier.weight(1f))
             IconButton(onClick = onToggleFullscreen) {
                 Icon(
@@ -110,10 +130,11 @@ internal fun PlaybackTimeline(
                 )
             }
         }
+        }
     }
 }
 
-private fun playTime(milliseconds: Long): String {
+internal fun playTime(milliseconds: Long): String {
     val seconds = milliseconds.coerceAtLeast(0L) / 1000
     val minutes = seconds / 60
     val hours = minutes / 60

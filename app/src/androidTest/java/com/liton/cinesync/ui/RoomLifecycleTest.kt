@@ -2,6 +2,8 @@ package com.liton.cinesync.ui
 
 import android.app.NotificationManager
 import android.content.Intent
+import android.os.Bundle
+import android.app.RemoteInput
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.ui.test.*
@@ -30,9 +32,10 @@ class RoomLifecycleTest {
     @get:Rule val compose = createEmptyComposeRule()
     private class Relay : RoomTransport by LocalRoomTransport() {
         val incoming = MutableSharedFlow<RoomEvent>(extraBufferCapacity = 32)
+        val replies = java.util.concurrent.CopyOnWriteArrayList<String>()
         override fun events() = incoming
         override suspend fun send(message: SyncMessage) = Unit
-        override suspend fun sendChat(message: SyncMessage): Boolean = true
+        override suspend fun sendChat(message: SyncMessage): Boolean { replies += message.payload.text.orEmpty(); return true }
     }
     private fun capture(name: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -130,6 +133,15 @@ class RoomLifecycleTest {
             scenario.onActivity { it.configureRoomPip(false, true) }
             instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_HOME").close()
             compose.waitUntil(10_000) { !session.appVisible }
+            relay.incoming.tryEmit(RoomEvent.Message(SyncMessage(id = "reply", from = "partner", type = MessageType.CHAT,
+                roomTs = 0, payload = Payload(text = "Ready?", name = "Sam"))))
+            compose.waitUntil(10_000) { manager.activeNotifications.any { it.id == 201 } }
+            val action = manager.activeNotifications.first { it.id == 201 }.notification.actions.single()
+            val answer = Intent()
+            RemoteInput.addResultsToIntent(action.remoteInputs, answer, Bundle().apply { putCharSequence("reply", "Yes!") })
+            action.actionIntent.send(context, 0, answer)
+            compose.waitUntil(10_000) { relay.replies.contains("Yes!") && manager.activeNotifications.none { it.id == 201 } }
+            assertFalse(session.appVisible)
             relay.incoming.tryEmit(RoomEvent.Message(SyncMessage(id = "background", from = "partner", type = MessageType.CHAT,
                 roomTs = 0, payload = Payload(text = "Message while CineSync is in the background", name = "Sam"))))
             compose.waitUntil(10_000) { manager.activeNotifications.any { it.id == 201 } }

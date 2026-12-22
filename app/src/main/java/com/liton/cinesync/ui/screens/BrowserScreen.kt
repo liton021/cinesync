@@ -29,6 +29,8 @@ import com.liton.cinesync.ui.components.CineAction
 import com.liton.cinesync.ui.components.cineFieldColors
 import com.liton.cinesync.ui.theme.*
 import com.liton.cinesync.web.PlayerWebView
+import com.liton.cinesync.data.SavedPage
+import com.liton.cinesync.sync.validVideoUrl
 import kotlinx.coroutines.delay
 
 private data class Shortcut(val name: String, val url: String, val icon: ImageVector, val color: Color)
@@ -47,6 +49,10 @@ fun BrowserScreen(
     initialUrl: String,
     onBackToRoom: () -> Unit,
     onOpenInPlayer: (String) -> Unit,
+    favourites: List<SavedPage> = emptyList(),
+    history: List<SavedPage> = emptyList(),
+    onFavourite: ((String, String) -> Unit)? = null,
+    onClearHistory: () -> Unit = {},
 ) {
     val focus = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
@@ -138,7 +144,7 @@ fun BrowserScreen(
             )
             if (landing) {
                 Surface(Modifier.fillMaxSize(), color = Ink) {
-                    Shortcuts(onPick = { open(it) })
+                    Shortcuts({ open(it) }, favourites, history, onFavourite, onClearHistory)
                 }
             } else if (progress in 1..99) {
                 LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp))
@@ -150,6 +156,11 @@ fun BrowserScreen(
             horizontalArrangement = Arrangement.Center,
         ) {
             if (!landing) {
+                if (onFavourite != null) IconButton(onClick = { onFavourite(page, webView.webView().title.orEmpty()) }, enabled = validVideoUrl(page)) {
+                    val saved = favourites.any { it.url == page }
+                    Icon(if (saved) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        if (saved) "Remove favourite" else "Save favourite", tint = if (saved) Amber else TextPrimary)
+                }
                 IconButton(onClick = { returnToPage(); webView.goBack() }, enabled = back) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous web page")
                 }
@@ -175,7 +186,14 @@ fun BrowserScreen(
 }
 
 @Composable
-private fun Shortcuts(onPick: (String) -> Unit) {
+private fun Shortcuts(onPick: (String) -> Unit, favourites: List<SavedPage>, history: List<SavedPage>,
+    onFavourite: ((String, String) -> Unit)?, onClearHistory: () -> Unit) {
+    var showHistory by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear browsing history?") },
+        text = { Text("This clears the visited pages on this phone. Your favourites stay saved.") },
+        confirmButton = { TextButton(onClick = { onClearHistory(); confirmClear = false }) { Text("Clear history") } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } })
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier.widthIn(max = 540.dp).fillMaxWidth().verticalScroll(rememberScrollState())
@@ -185,6 +203,31 @@ private fun Shortcuts(onPick: (String) -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text("Paste a link above or browse a site to choose what to watch.", style = CineType.Body, color = TextSecondary)
             Spacer(Modifier.height(22.dp))
+            if (onFavourite != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilterChip(!showHistory, { showHistory = false }, label = { Text("Favourites") })
+                    FilterChip(showHistory, { showHistory = true }, label = { Text("History") })
+                }
+                val pages = if (showHistory) history else favourites
+                if (pages.isEmpty()) Text(if (showHistory) "No visits yet on this phone." else "Tap the star while browsing to save a page.",
+                    style = CineType.Caption, color = TextSecondary)
+                if (showHistory && history.isNotEmpty()) TextButton(onClick = { confirmClear = true }) { Text("Clear history") }
+                pages.forEach { page ->
+                    Row(Modifier.fillMaxWidth().clickable { onPick(page.url) }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(page.title, maxLines = 1, style = CineType.Label)
+                            Text(android.net.Uri.parse(page.url).host.orEmpty(), maxLines = 1, style = CineType.Caption, color = TextSecondary)
+                        }
+                        val saved = favourites.any { it.url == page.url }
+                        IconButton(onClick = { onFavourite(page.url, page.title) }) { Icon(
+                            if (saved) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            if (saved) "Remove favourite" else "Save favourite", tint = if (saved) Amber else TextSecondary) }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                Text("Quick links", style = CineType.H2, color = TextPrimary)
+                Spacer(Modifier.height(10.dp))
+            }
             Surface(shape = RoundedCornerShape(22.dp), color = InkRaised) {
                 Column {
                     shortcuts.forEachIndexed { index, link ->

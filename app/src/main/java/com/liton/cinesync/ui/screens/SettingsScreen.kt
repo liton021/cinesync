@@ -34,6 +34,7 @@ import com.liton.cinesync.BuildConfig
 import com.liton.cinesync.R
 import com.liton.cinesync.data.AdBlockMode
 import com.liton.cinesync.data.ChatWidth
+import com.liton.cinesync.data.WatchPreferences
 import com.liton.cinesync.RoomService
 import com.liton.cinesync.ui.components.CineAction
 import com.liton.cinesync.ui.components.FormSheet
@@ -53,6 +54,8 @@ fun SettingsScreen(
     onChatWidthChange: (ChatWidth) -> Unit = {},
     chatNotifications: Boolean = true,
     onChatNotificationsChange: (Boolean) -> Unit = {},
+    watch: WatchPreferences = WatchPreferences(),
+    onWatchChange: (WatchPreferences) -> Unit = {},
 ) {
     var editing by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Ink), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -111,6 +114,8 @@ fun SettingsScreen(
             }
             if (note != null) Text(note, Modifier.padding(start = 4.dp, top = 10.dp), style = CineType.Caption, color = TextSecondary)
             SectionTitle(Icons.Outlined.Forum, "Room preferences")
+            FilmPreferences(watch, onWatchChange)
+            Spacer(Modifier.height(14.dp))
             Text("Landscape chat width", style = CineType.Label, color = TextPrimary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChatWidth.entries.forEach { width ->

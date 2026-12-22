@@ -110,6 +110,20 @@ class FirebaseRoomSmokeTest {
                             history.reactions[chatId]?.get(guest.id) == "❤️"
                     } }
                     assertTrue(hostEvents.filterIsInstance<RoomEvent.ChatHistory>().last().delivery[chatId] == ChatDelivery.SEEN)
+                    val togetherHost = TogetherStore(host.id) { host.db }
+                    val togetherGuest = TogetherStore(guest.id) { guest.db }
+                    val plans = CopyOnWriteArrayList<TogetherState>()
+                    val observe = launch { togetherGuest.observe(code).collect { plans += it } }
+                    val night = System.currentTimeMillis() + 600_000L
+                    try {
+                        togetherHost.invite(code, "Host")
+                        togetherHost.schedule(code, night)
+                        togetherHost.remember(code, "movie", WatchMemory("Our movie", night - 700_000, 10))
+                        awaitCondition { plans.lastOrNull()?.let { it.invite?.sender == "Host" && it.schedule == night &&
+                            it.memories.singleOrNull()?.seconds == 10L } == true }
+                        togetherHost.schedule(code, null)
+                        awaitCondition { plans.last().schedule == null }
+                    } finally { observe.cancelAndJoin() }
                     assertTrue(host.transport.addToQueue(QueueItem("probe", "https://example.com/next", "Next video", "host")))
                     awaitCondition { guestEvents.filterIsInstance<RoomEvent.Queue>().lastOrNull()?.items?.size == 1 }
                     val queueId = guestEvents.filterIsInstance<RoomEvent.Queue>().last().items.single().id

@@ -25,12 +25,36 @@ import androidx.core.view.WindowCompat
 import com.liton.cinesync.ui.CinesyncApp
 import com.liton.cinesync.ui.theme.CinesyncTheme
 import com.liton.cinesync.ui.theme.Ink
+import com.liton.cinesync.sync.sharedVideoLink
 
 class MainActivity : ComponentActivity() {
     var roomPip by mutableStateOf(false)
         private set
     var openRoomRequest by mutableStateOf(0)
         private set
+    var sharedLink by mutableStateOf<String?>(null)
+        private set
+    var reminderRoom by mutableStateOf<String?>(null)
+        private set
+
+    private fun readIncoming(intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_SEND -> if (intent.type == "text/plain") {
+                sharedLink = sharedVideoLink(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty())
+                if (sharedLink == null) android.widget.Toast.makeText(this, "Share a web link to watch together.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            MovieReminder.OPEN -> reminderRoom = intent.getStringExtra("room")?.takeIf { it.matches(Regex("[A-Z0-9]{4,8}")) }
+        }
+    }
+
+    fun consumeLink() { sharedLink = null }
+    fun consumeReminder() { reminderRoom = null }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("sharedLink", sharedLink)
+        outState.putString("reminderRoom", reminderRoom)
+    }
     var pipSourceBounds: Rect? = null
     private var pipEligible = false
     private var pipPaused = true
@@ -40,6 +64,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) readIncoming(intent) else {
+            sharedLink = savedInstanceState.getString("sharedLink")
+            reminderRoom = savedInstanceState.getString("reminderRoom")
+        }
         WindowCompat.setDecorFitsSystemWindows(window, true)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = false
@@ -99,6 +127,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        readIncoming(intent)
         if (intent.action == "com.liton.cinesync.OPEN_ROOM") openRoomRequest++
     }
 }

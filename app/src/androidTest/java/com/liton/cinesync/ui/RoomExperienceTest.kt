@@ -14,6 +14,11 @@ import com.liton.cinesync.sync.*
 import com.liton.cinesync.sync.signaling.ConnectionStatus
 import com.liton.cinesync.ui.components.ChatPanel
 import com.liton.cinesync.ui.screens.RoomScreen
+import com.liton.cinesync.ui.screens.PlayerOptions
+import com.liton.cinesync.data.WatchPreferences
+import com.liton.cinesync.data.ContinueFilm
+import com.liton.cinesync.data.PairedRoom
+import com.liton.cinesync.ui.screens.HomeScreen
 import com.liton.cinesync.ui.theme.CinesyncTheme
 import com.liton.cinesync.web.PlayerWebView
 import org.junit.Assert.*
@@ -94,6 +99,74 @@ class RoomExperienceTest {
         compose.onNodeWithText("1 new message").assertIsDisplayed().performClick()
         compose.onNodeWithText("New reply").assertIsDisplayed()
         compose.onNodeWithText("1 new message").assertDoesNotExist()
+    }
+
+    @Test fun replyBySwipeEditOwnMessageAndSendStickerWithoutReplacingDraft() {
+        var edit = ""
+        var sticker = ""
+        compose.setContent {
+            CinesyncTheme {
+                ChatPanel(listOf(ChatMessage("sam:2", "How about tonight?", false, "Sam"),
+                    ChatMessage("me:3", "Nine works", true)), "Keep my draft", {}, {},
+                    onEdit = { _, text -> edit = text; true }, onSticker = { key, _ -> sticker = key },
+                    partnerPresent = true, onLive = { _, _ -> })
+            }
+        }
+        compose.onNodeWithText("Nine works").performTouchInput { longClick() }
+        compose.onNodeWithText("Edit message").performClick()
+        compose.onNode(hasSetTextAction() and hasText("Nine works")).performTextReplacement("Ten works")
+        compose.onNodeWithText("Save edit").performClick()
+        compose.runOnIdle { assertEquals("Ten works", edit) }
+        compose.onNodeWithContentDescription("Stickers").performClick()
+        compose.onNodeWithText("Movie time!").performClick()
+        compose.runOnIdle { assertEquals("popcorn", sticker) }
+        compose.onNodeWithText("How about tonight?").performTouchInput { swipeRight() }
+        compose.onNodeWithText("Replying to Sam").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).assertTextContains("Keep my draft")
+        capture("chat-swipe-reply")
+    }
+
+    @Test fun pictureSheetShowsOnlyAvailableLevelsAndSavesOptions() {
+        var choice: Int? = null
+        var options by mutableStateOf(WatchPreferences())
+        compose.setContent { CinesyncTheme {
+            PlayerOptions(PlayerState(qualityOptions = listOf(360, 720)), options, { options = it }, { choice = it }, {})
+        } }
+        compose.onNodeWithText("1080p").assertDoesNotExist()
+        compose.onNodeWithText("720p").performClick()
+        compose.onAllNodes(isToggleable())[0].performClick()
+        compose.runOnIdle { assertEquals(720, choice); assertTrue(options.lowData) }
+        capture("picture-and-data")
+    }
+
+    @Test fun homeShowsPairedRoomAndContinueWatchingUsesSavedRole() {
+        var opened: Pair<String, Boolean>? = null
+        compose.setContent { CinesyncTheme {
+            HomeScreen("Nadia", emptyList(), {}, { code, host -> opened = code to host; Result.success(Unit) },
+                films = listOf(ContinueFilm("ABCDEF", false, "The last train", 123_000, 300_000)),
+                pair = PairedRoom("XYABCD", true, "Sam"))
+        } }
+        capture("home-continue")
+        compose.onNodeWithText("Resume").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("ABCDEF" to false, opened) }
+        compose.onNodeWithText("Our room · Sam").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("XYABCD" to true, opened) }
+    }
+
+    @Test fun rendererReplacementKeepsTheContainerAndRestoresTheBridge() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val player = PlayerWebView(instrumentation.targetContext)
+            try {
+                val before = player.webView()
+                player.setCinemaMode(true)
+                player.replaceRenderer()
+                assertNotSame(before, player.webView())
+                assertSame(player, player.webView().parent)
+                assertTrue(player.webView().settings.javaScriptEnabled)
+                assertEquals(1, player.childCount)
+            } finally { player.destroy() }
+        }
     }
 
     @Test fun roomActionsShowConnectionSyncQueueAndSavedWidthAndHideInPip() {
