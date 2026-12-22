@@ -126,7 +126,9 @@ class MainActivity : ComponentActivity() {
     override fun onPause() { RoomSession.current?.setVisible(false); super.onPause() }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
+        // Incoming shares/reminders are one-shot requests; never replace the
+        // task's base intent with a link that might reopen on recreation.
+        if (intent.action == "com.liton.cinesync.OPEN_ROOM") setIntent(intent)
         readIncoming(intent)
         if (intent.action == "com.liton.cinesync.OPEN_ROOM") openRoomRequest++
     }

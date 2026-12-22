@@ -42,6 +42,7 @@ class RoomSession private constructor(context: Context, profile: Profile, transp
     private val visible = MutableStateFlow(true)
     private val _together = MutableStateFlow(TogetherState())
     val together = _together.asStateFlow()
+    private val inviteHistory = app.getSharedPreferences("accepted-invites", Context.MODE_PRIVATE)
     internal var replyToken: String? = null
     val engine = SyncEngine(player,
         transport ?: if (relayConfigured) FirebaseRoomTransport(app, profile.participantId, { displayName }) else LocalRoomTransport(),
@@ -76,7 +77,7 @@ class RoomSession private constructor(context: Context, profile: Profile, transp
         scope.launch { settings.profile.collect { displayName = it.name.ifBlank { "Movie fan" }; engine.rename(displayName) } }
         scope.launch { settings.chatNotifications.collect { chatNotifications = it } }
         scope.launch {
-            settings.adBlockMode.collect { mode ->
+            settings.adBlockMode.distinctUntilChanged().collect { mode ->
                 player.setBuiltInBlocking(mode.filtersBuiltIn)
                 browser.setBuiltInBlocking(mode.filtersBuiltIn)
                 AdBlockController.apply(mode)
@@ -151,7 +152,8 @@ class RoomSession private constructor(context: Context, profile: Profile, transp
                 if (code == null) return@collectLatest
                 try {
                     remote.observe(code).collect { snapshot ->
-                        _together.value = snapshot
+                        val invite = snapshot.invite?.takeIf { it.sentAt > inviteHistory.getLong(code, 0L) }
+                        _together.value = snapshot.copy(invite = invite)
                         MovieReminder.sync(app, code, snapshot.schedule)
                     }
                 } catch (e: CancellationException) { throw e }
@@ -177,6 +179,11 @@ class RoomSession private constructor(context: Context, profile: Profile, transp
     }.isSuccess
 
     fun startBackgroundConnection() {
+        val snapshot = together.value
+        if (snapshot.code == engine.state.value.roomCode && snapshot.code != null && snapshot.invite != null) {
+            inviteHistory.edit().putLong(snapshot.code, snapshot.invite.sentAt).apply()
+            _together.value = snapshot.copy(invite = null)
+        }
         ContextCompat.startForegroundService(app, Intent(app, RoomService::class.java))
     }
 

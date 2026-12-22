@@ -118,6 +118,7 @@ class RoomExperienceTest {
         compose.onNodeWithText("Save edit").performClick()
         compose.runOnIdle { assertEquals("Ten works", edit) }
         compose.onNodeWithContentDescription("Stickers").performClick()
+        capture("movie-stickers")
         compose.onNodeWithText("Movie time!").performClick()
         compose.runOnIdle { assertEquals("popcorn", sticker) }
         compose.onNodeWithText("How about tonight?").performTouchInput { swipeRight() }

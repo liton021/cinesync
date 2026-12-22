@@ -36,7 +36,7 @@ fun ChatDelivery.advanceTo(next: ChatDelivery): ChatDelivery = when {
 
 fun validVideoUrl(value: String): Boolean = runCatching {
     val uri = URI(value)
-    value.length <= 4096 && uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()
+    value.length <= 4096 && uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null
 }.getOrDefault(false)
 
 fun roomConnectionLabel(status: ConnectionStatus, networkAvailable: Boolean, present: Boolean, name: String?): String = when {

@@ -132,9 +132,9 @@ class SyncEngine(
 
     private data class PendingPlayback(
         val positionMs: Long, val playing: Boolean, val rate: Float,
-        val atMs: Long, var lastAttemptMs: Long? = null,
+        val atMs: Long, var lastAttemptMs: Long? = null, val freshStart: Boolean = false,
     ) {
-        fun position(now: Long): Long = positionMs + if (playing) ((now - atMs).coerceAtLeast(0L) * rate).toLong() else 0L
+        fun position(now: Long): Long = positionMs + if (playing && !freshStart) ((now - atMs).coerceAtLeast(0L) * rate).toLong() else 0L
     }
 
     fun setPlayerState(playerState: PlayerState) {
@@ -148,8 +148,9 @@ class SyncEngine(
         if (pending != null) {
             val time = now()
             val target = pending.position(time).coerceIn(0L, playerState.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
-            if (playerState.hooked && (playerState.durationMs > 0L || target == 0L)) {
-                if (abs(playerState.positionMs - target) <= 1_000L && playerState.paused == !pending.playing) {
+            if (playerState.hooked && (playerState.durationMs > 0L || target == 0L) && !(pending.freshStart && playerState.ended)) {
+                if (pending.freshStart && !playerState.paused && pending.lastAttemptMs != null ||
+                    abs(playerState.positionMs - target) <= 1_000L && playerState.paused == !pending.playing) {
                     pendingPlayback = null
                 } else if (pending.lastAttemptMs?.let { time - it >= 1_000L } != false) {
                     pending.lastAttemptMs = time
@@ -304,7 +305,8 @@ class SyncEngine(
     }
 
     private fun startQueuedPlayback() {
-        pendingPlayback = PendingPlayback(0L, true, 1f, now())
+        // Page load time is not movie time. Start the next item at 0 even on a slow phone.
+        pendingPlayback = PendingPlayback(0L, true, 1f, now(), freshStart = true)
         _state.value = state.value.copy(localPlayer = PlayerState(paused = false))
     }
 
@@ -585,10 +587,11 @@ class SyncEngine(
 
     fun takeBreak(minutes: Int) {
         if (minutes !in listOf(2, 5, 10) || !state.value.onlineTogether) return
+        val url = state.value.contentUrl ?: return
         val p = playerForControl() ?: return
         onLocalPause(p.positionMs)
         moments.setBreak(minutes * 60)
-        scope.launch { send(MessageType.BREAK, Payload(pos = p.positionMs, breakSeconds = minutes * 60, url = state.value.contentUrl)) }
+        scope.launch { send(MessageType.BREAK, Payload(pos = p.positionMs, breakSeconds = minutes * 60, url = url)) }
     }
 
     fun sendReaction(emoji: String, heart: Boolean = false) =
@@ -776,7 +779,7 @@ class SyncEngine(
                 moments.tick()
                 val time = now()
                 val stall = partnerStallAtMs
-                if (stall != null && time - stall >= SyncConstants.PRESENCE_TIMEOUT_MS) {
+                if (stall != null && time - stall >= SyncConstants.PRESENCE_TIMEOUT_MS && state.value.onlineTogether) {
                     clearPartnerWait(resume = true)
                 }
                 val p = _state.value.localPlayer
@@ -920,7 +923,7 @@ class SyncEngine(
                 moments.connectionChanged()
                 if (event.status == ConnectionStatus.CONNECTED && !wasConnected) launch {
                     sendHello()
-                    send(MessageType.STATE_REQ)
+                    if (state.value.manualResume) sendState() else send(MessageType.STATE_REQ)
                 }
             }
             is RoomEvent.Failed -> {
@@ -1012,6 +1015,10 @@ class SyncEngine(
             MessageType.HEARTBEAT, MessageType.BUFFERING -> if (!state.value.manualResume) handlePlayerReport(msg)
             MessageType.STATE_REQ -> launch { sendState() }
             MessageType.STATE -> {
+                // Rejoining with a stale link or a playing snapshot cannot undo a
+                // disconnect pause, replace newer content, or skip the missed scene.
+                if (state.value.manualResume && p.playing == true && !manualSyncRequested) return
+                if (p.reason == "manual" && state.value.contentUrl != null && p.url != state.value.contentUrl) return
                 if (_state.value.roomRole == RoomRole.Host && _state.value.contentUrl != null && !awaitingLiveState && p.reason != "manual") return
                 // A phone joining later may have no page loaded yet; adopt the
                 // room's link before seeking, so both phones end up on one video.
@@ -1074,6 +1081,7 @@ class SyncEngine(
                 val pos = p.pos?.coerceAtLeast(0) ?: return
                 recordControl(pos, false, local = false)
                 player.send(PlayerCommand.PauseAt(pos))
+                if (!state.value.localPlayer.hooked) pendingPlayback = PendingPlayback(pos, false, lastRate, time)
                 moments.setBreak(checkNotNull(p.breakSeconds) - ((time - sentAt) / 1000).toInt())
             }
             MessageType.AGENT_READY, MessageType.SYNC_SUGGEST, MessageType.FOLLOW -> Unit

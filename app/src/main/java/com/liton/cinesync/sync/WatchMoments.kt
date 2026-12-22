@@ -97,12 +97,13 @@ internal class WatchMoments(
 
     fun tick() {
         val last = lastLife ?: return
-        if (watchingTogether && now() - last >= SyncConstants.PRESENCE_TIMEOUT_MS) lost()
+        if (watchingTogether && offlineJob == null && now() - last >= SyncConstants.PRESENCE_TIMEOUT_MS) lost()
     }
 
     private fun lost() {
         watchingTogether = false
         lastLife = null
+        offlineJob = null
         cancelNext(true)
         disconnected()
     }

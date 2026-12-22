@@ -26,7 +26,7 @@ internal class TogetherStore(private val client: String, private val database: s
         return database().reference.child("rooms/$code/together")
     }
 
-    private fun Query.snapshots() = callbackFlow {
+    private fun Query.snapshots() = callbackFlow<DataSnapshot> {
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) { trySend(snapshot) }
             override fun onCancelled(error: DatabaseError) { close(error.toException()) }
@@ -52,12 +52,12 @@ internal class TogetherStore(private val client: String, private val database: s
         }
     }
 
-    suspend fun invite(code: String, name: String) = withTimeout(12_000) {
+    suspend fun invite(code: String, name: String): Unit = withTimeout(12_000) {
         room(code).child("plans/invite").setValue(mapOf("name" to name.take(40), "from" to client,
             "at" to ServerValue.TIMESTAMP)).awaitResult()
     }
 
-    suspend fun schedule(code: String, time: Long?) = withTimeout(12_000) {
+    suspend fun schedule(code: String, time: Long?): Unit = withTimeout(12_000) {
         room(code).child("plans/at").setValue(time).awaitResult()
     }
 

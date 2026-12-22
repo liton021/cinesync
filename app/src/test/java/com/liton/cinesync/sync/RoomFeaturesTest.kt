@@ -154,10 +154,12 @@ class RoomFeaturesTest {
         advanceTimeBy(1_000); assertTrue(player.commands.isEmpty())
         relay.inbox.emit(RoomEvent.PartnerPresence(false)); advanceTimeBy(6_001)
         assertEquals(PlayerCommand.Pause, player.commands.last())
+        val heldPosition = engine.state.value.localPlayer.positionMs
         relay.inbox.emit(RoomEvent.PartnerPresence(true))
         relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "stale", from = "them", type = MessageType.STATE,
             roomTs = 0, payload = Payload(pos = 40_000, playing = true))))
         assertTrue(engine.state.value.manualResume && engine.state.value.localPlayer.paused)
+        assertEquals(heldPosition, engine.state.value.localPlayer.positionMs)
         assertTrue(player.commands.none { it is PlayerCommand.SeekTo && it.resumePlaying })
         engine.togglePlayback(); assertEquals(PlayerCommand.Play, player.commands.last())
         assertFalse(engine.state.value.manualResume)
@@ -179,6 +181,9 @@ class RoomFeaturesTest {
         assertEquals(listOf("https://example.com/now", "https://example.com/next"), player.urls)
         assertTrue(relay.queue.isEmpty()); assertNull(engine.state.value.autoNext)
         assertTrue(relay.sent.last { it.type == MessageType.URL }.payload.playing == true)
+        advanceTimeBy(7_000)
+        engine.setPlayerState(watching.copy(positionMs = 0, paused = true))
+        assertEquals(PlayerCommand.SeekTo(0L, true), player.commands.last())
     }
 
     @Test fun breaksHoldPlaybackAndLiveHeartsExpireWithoutWritingChat() = runTest {

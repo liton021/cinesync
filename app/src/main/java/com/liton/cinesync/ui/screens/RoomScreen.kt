@@ -179,7 +179,7 @@ fun RoomScreen(
     val engine = session?.engine
     val onEdit: (suspend (String, String) -> Boolean)? = if (engine != null) engine::editChat else null
     val onSticker: ((String, ChatReply?) -> Unit)? = if (engine != null) engine::sendSticker else null
-    val onLive: ((String, Boolean) -> Unit)? = if (engine != null && connectedForReactions(networkAvailable, connectionStatus)) engine::sendReaction else null
+    val onLive: ((String, Boolean) -> Unit)? = if (engine != null && networkAvailable && connectionStatus == ConnectionStatus.CONNECTED) engine::sendReaction else null
     val tint = playerState.ambientRgb?.takeIf { watch.glow && !inPictureInPicture }
     val ambient by animateColorAsState(tint?.let { Color(it or 0xff000000.toInt()) } ?: Color.Transparent,
         animationSpec = tween(700), label = "Ambient movie light")
@@ -347,7 +347,11 @@ fun RoomScreen(
                     )
                     if (!siteFullscreen && !inPictureInPicture) {
                         if (!hasContent) ChooseVideo(fullscreen, onOpenBrowser, ::toggleOrientation)
+                        // With translucent chat only controls move to the right;
+                        // the movie remains full size underneath the rail.
+                        val covered = if (railOpen && watch.chatOpacity < 100 && ScreenShape.canSplitChat(width, chatWidth)) railWidth else 0.dp
                         PlayerControls(
+                            leftInset = covered,
                             player = playerState, hasContent = hasContent, fullscreen = fullscreen,
                             statusMessage = statusMessage,
                             onToggleFullscreen = ::toggleOrientation, onTogglePlay = onTogglePlay,
@@ -603,6 +607,7 @@ private fun PresenceDot(connected: Boolean) {
 
 @Composable
 private fun PlayerControls(
+    leftInset: androidx.compose.ui.unit.Dp,
     player: PlayerState,
     hasContent: Boolean,
     fullscreen: Boolean,
@@ -637,7 +642,7 @@ private fun PlayerControls(
         }
     }
 
-    Box(Modifier.fillMaxSize().then(if (hasContent) Modifier.pointerInput(Unit) {
+    Box(Modifier.fillMaxSize().absolutePadding(left = leftInset).then(if (hasContent) Modifier.pointerInput(Unit) {
         // Observe without consuming: every control keeps its own touch handling.
         // A held press must not disappear before its release reaches the button.
         try {
@@ -748,10 +753,7 @@ private fun BoxScope.ChooseVideo(wide: Boolean, onChoose: () -> Unit, onRotate: 
     }
 }
 
-/**
- * Consumes every pointer event so the video surface never reacts to taps.
- * When [onTap] is supplied, a short press without movement reports a tap.
- */
+/** A single tap toggles chrome; a double tap at either edge commits one shared seek. */
 @Composable
 private fun TouchBlocker(onSeek: (Long) -> Unit, onTap: () -> Unit) {
     val currentTap by rememberUpdatedState(onTap)
@@ -774,6 +776,3 @@ private fun TouchBlocker(onSeek: (Long) -> Unit, onTap: () -> Unit) {
             },
     )
 }
-
-
-private fun connectedForReactions(online: Boolean, status: ConnectionStatus) = online && status == ConnectionStatus.CONNECTED

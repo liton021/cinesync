@@ -100,8 +100,9 @@ fun ChatPanel(
         if (messages.lastOrNull()?.mine == true || atLatest) list.scrollToItem(0)
         else unreadBelow = unreadBelow + incoming
     }
-    LaunchedEffect(list, messages, readEnabled, selected, editing, stickers) {
-        if (!readEnabled || selected != null || editing != null || stickers) return@LaunchedEffect
+    val canRead = readEnabled && selected == null && editing == null && !stickers && !live
+    LaunchedEffect(list, messages, canRead) {
+        if (!canRead) return@LaunchedEffect
         snapshotFlow {
             list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() to atLatest
         }.distinctUntilChanged().collect { (visible, latest) ->
@@ -367,7 +368,7 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (Str
 private fun Sticker(key: String, ink: androidx.compose.ui.graphics.Color = Lilac) {
     val label = CHAT_STICKERS[key] ?: return
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label.substringBefore(' '), style = CineType.Display)
+        MovieSticker(key)
         Text(label.substringAfter(' '), style = CineType.Caption, color = ink)
     }
 }
@@ -392,7 +393,17 @@ private fun SharedGif(url: String, lowData: Boolean, ink: androidx.compose.ui.gr
 private object GifImages {
     private var instance: ImageLoader? = null
     fun loader(context: android.content.Context): ImageLoader = instance ?: ImageLoader.Builder(context)
-        .okHttpClient { okhttp3.OkHttpClient.Builder().followRedirects(false).build() }
+        .okHttpClient {
+            okhttp3.OkHttpClient.Builder().followRedirects(false).addInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                val bytes = response.body?.contentLength() ?: -1L
+                if (bytes !in 1L..8_388_608L) {
+                    response.close()
+                    throw java.io.IOException("GIF size unavailable or over 8 MB")
+                }
+                response
+            }.build()
+        }
         .components {
             if (android.os.Build.VERSION.SDK_INT >= 28) add(ImageDecoderDecoder.Factory()) else add(GifDecoder.Factory())
         }.build().also { instance = it }

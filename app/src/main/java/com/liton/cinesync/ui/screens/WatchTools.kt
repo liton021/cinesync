@@ -127,7 +127,7 @@ internal fun TogetherSheet(session: RoomSession, state: SyncUiState, together: T
             style = CineType.Caption, color = TextSecondary)
         Row {
             if (!paired) TextButton(enabled = state.onlineTogether, onClick = { session.keepRoom(true) }) { Text("Pair this phone") }
-            TextButton(enabled = online && !busy, onClick = {
+            TextButton(enabled = online && !busy && paired, onClick = {
                 busy = true
                 scope.launch {
                     result = if (session.sendInvite(room)) "Invite sent to your partner’s paired Home." else "Could not send. Try again."

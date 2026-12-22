@@ -152,13 +152,14 @@ jobs:
           name: CineSync ${{ env.RELEASE_TAG }}
           body: |
             ## What's new
-            - Clear connection status, Sync now and short hints when either person changes playback.
-            - Seen receipts, typing indicators, quoted replies, emoji reactions and new-message navigation.
-            - A shared watch queue, expandable message editor and saved landscape chat width.
-            - Background chat notifications while a room is open and Picture-in-Picture with shared playback controls.
-            - Release notes, cancel/retry and verified APK downloads with separate Stable and Preview channels.
-            - Tap Leave in the video header for a simple "Do you want to leave?" confirmation. Yes leaves the room; No keeps your conversation and draft. Android Back also confirms before leaving.
-            - Keeps the 16:9 portrait player, spacious chat, three-second controls and saved room playback.
+            - Double-tap either side to skip 10 seconds, drag for a time preview or tap duration for remaining time and estimated finish.
+            - Picture & data: per-phone quality on supported HLS.js and Video.js players, low data, ambient light and adjustable landscape chat opacity.
+            - Smarter buffering, renderer recovery and a pause after a sustained disconnect. Tap Play to resume.
+            - Movie night: take a shared break, save your two-phone room, send an invitation, set a local reminder and revisit shared memories.
+            - Float emoji or send a heart, swipe to reply, edit your messages, send offline stickers and paste direct GIF links. Reply from Android notifications.
+            - Share a web link to CineSync, save favourite sites, clear browsing history and continue watching from Home.
+            - Pick from the shared queue at random or cancel the 10-second countdown before the next video.
+            - On both phones, open the same room and choose Movie night → Pair this phone. Invites appear on the paired Home screen. Reminders are local after each phone syncs.
 
             ### Download
             - **Most Android phones** — the `arm64-v8a.apk` asset

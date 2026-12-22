@@ -146,9 +146,7 @@ room reads and writes for testing only.
 - [x] Remove the room back arrow and confirm before Android Back leaves the room.
 - [x] Preserve fullscreen chat, video attachment and playback state through rotation.
 
-## Future
-
-### v0.6.0 — Room experience (Preview)
+## v0.6.0 — Room experience
 
 - [x] Clear device/relay/partner connection states, manual Sync now and action hints.
 - [x] Seen receipts, expiring typing, quoted replies and durable reactions.
@@ -156,7 +154,18 @@ room reads and writes for testing only.
 - [x] Shared queue and saved landscape chat width.
 - [x] Background room service, chat notifications and PiP with shared playback actions.
 - [x] Verified updates with release notes, cancel/retry and Stable/Preview channels.
-- [ ] Complete CI, Android lifecycle checks and Preview review.
+- [x] Complete CI, Android lifecycle checks and Preview review.
+
+## v0.7.0 — Movie night (Preview)
+
+See [the Preview guide](MOVIE_NIGHT.md) for the selected scope and two-phone checks.
+
+- Player: disconnect pause, quality, double tap, scrub and finish times, ambient light, adaptive buffering, low data and renderer recovery.
+- Together: live emoji, hearts, timed breaks, memories, local movie reminders, a paired room and invitations.
+- Chat: stickers and direct GIF links, edits, swipe reply, notification replies and landscape opacity.
+- Links: Android share, favourites, browser history, Continue watching, up next and random queue picks.
+
+## Future
 
 - [ ] Voice chat (WebRTC audio)
 - [ ] Manual countdown-sync UI for sites that block injection

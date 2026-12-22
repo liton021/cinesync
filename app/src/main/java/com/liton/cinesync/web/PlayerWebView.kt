@@ -152,7 +152,7 @@ class PlayerWebView @JvmOverloads constructor(
                 if (view !== webView) return
                 super.onPageFinished(view, url)
                 if (!frameMessagingEnabled) injectAgentFallback()
-                if (url != null && url == view.url && url != "about:blank") onVisited?.invoke(url, view.title.orEmpty())
+                if (url != null && view != null && url == view.url && url != "about:blank") onVisited?.invoke(url, view.title.orEmpty())
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -465,7 +465,9 @@ class PlayerWebView @JvmOverloads constructor(
     }
 
     private fun dispatchCommand(payload: String, fallback: String) {
+        val target = webView
         post {
+            if (destroyed || target !== webView) return@post
             if (frameMessagingEnabled) {
                 val proxy = selectedFrameId?.let { frameReplies[it] }
                 if (proxy != null) {
@@ -481,7 +483,9 @@ class PlayerWebView @JvmOverloads constructor(
 
     /** Sends room-wide page settings to every frame, not only the selected video. */
     private fun broadcastCommand(payload: String, fallback: String) {
+        val target = webView
         post {
+            if (destroyed || target !== webView) return@post
             if (frameMessagingEnabled) {
                 val targets = frameReplies.values.distinct()
                 if (targets.isNotEmpty()) {

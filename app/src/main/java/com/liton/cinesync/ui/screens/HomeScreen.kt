@@ -37,6 +37,7 @@ import com.liton.cinesync.sync.SyncConstants
 import com.liton.cinesync.ui.components.*
 import com.liton.cinesync.ui.theme.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(
@@ -88,7 +89,14 @@ fun HomeScreen(
             TextButton(onClick = onDiscardLink) { Text("Dismiss link") }
         }
         if (pair != null) {
-            val invited = together.code == pair.code && together.invite != null
+            val invitation = together.invite?.takeIf { together.code == pair.code }
+            var invited by remember(invitation) { mutableStateOf(invitation != null) }
+            LaunchedEffect(invitation) {
+                if (invitation != null) {
+                    delay((invitation.sentAt + 3_600_000L - System.currentTimeMillis()).coerceAtLeast(0L))
+                    invited = false
+                }
+            }
             if (invited) Text("${together.invite?.sender} invited you to watch ❤️", color = Mint, style = CineType.Label)
             CineAction(if (invited) "Accept invitation" else "Our room · ${pair.partner}",
                 onClick = { open(pair.code, pair.wasHost) }, enabled = !busy, busy = opening == pair.code)

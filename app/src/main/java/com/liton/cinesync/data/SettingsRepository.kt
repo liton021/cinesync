@@ -116,7 +116,7 @@ class SettingsRepository internal constructor(private val store: DataStore<Prefe
     }
 
     suspend fun rememberPage(url: String, title: String, favourite: Boolean = false) {
-        if (!validVideoUrl(url) || URI(url).userInfo != null) return
+        if (!validVideoUrl(url)) return
         val page = SavedPage(url, title.trim().take(120).ifBlank { URI(url).host })
         val key = if (favourite) FAVOURITES else BROWSING
         store.edit { prefs ->

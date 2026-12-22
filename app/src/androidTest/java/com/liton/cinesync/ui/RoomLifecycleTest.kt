@@ -154,6 +154,15 @@ class RoomLifecycleTest {
             assertTrue(device.wait(Until.hasObject(By.pkg(context.packageName)
                 .text("Message while CineSync is in the background")), 10_000))
             capture("room-from-notification")
+            scenario.onActivity {
+                it.startActivity(Intent(it, MainActivity::class.java).setAction(Intent.ACTION_SEND)
+                    .setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Watch this https://example.org/next"))
+            }
+            assertTrue(device.wait(Until.hasObject(By.text("Watch this link?")), 10_000))
+            assertEquals("https://example.com/lifecycle-fixture", session.engine.state.value.contentUrl)
+            device.findObject(By.text("Cancel")).click()
+            compose.waitUntil(5_000) { activity.sharedLink == null }
+            assertEquals("LIFECY", session.engine.state.value.roomCode)
             Log.i("CineSyncLifecycle", "The same room displays the background message; leaving")
             scenario.onActivity { session.leave() }
             compose.waitUntil(5_000) { manager.activeNotifications.none { it.id in setOf(200, 201) } }

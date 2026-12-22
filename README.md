@@ -126,6 +126,10 @@ If that file is absent the app still builds and runs, but cross-device rooms are
 
 ## Current status
 
+The [v0.7.0 Movie night Preview](docs/MOVIE_NIGHT.md) adds two-phone pairing,
+shared breaks, invitations, local reminders, playback recovery and new player,
+chat and browser controls. Use the same Preview on both phones when testing.
+
 `v0.6.0` adds richer chat, a shared watch queue, connection status,
 manual resync, background notifications, PiP and verified update downloads.
 The selected scope and validation are tracked in [docs/ROOM_EXPERIENCE.md](docs/ROOM_EXPERIENCE.md).
