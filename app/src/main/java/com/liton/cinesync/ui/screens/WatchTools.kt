@@ -45,7 +45,7 @@ internal fun FilmPreferences(options: WatchPreferences, change: (WatchPreference
     @Composable fun Toggle(title: String, detail: String, checked: Boolean, toggle: (Boolean) -> Unit) {
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(title, style = CineType.Label)
+                Text(title, style = CineType.Label, color = TextPrimary)
                 Text(detail, style = CineType.Caption, color = TextSecondary)
             }
             Switch(checked, onCheckedChange = toggle)
@@ -58,7 +58,7 @@ internal fun FilmPreferences(options: WatchPreferences, change: (WatchPreference
         change(options.copy(glow = it))
     }
     var opacity by remember(options.chatOpacity) { mutableFloatStateOf(options.chatOpacity.toFloat()) }
-    Text("Landscape chat · ${opacity.toInt()}% opacity", style = CineType.Label, modifier = Modifier.padding(top = 12.dp))
+    Text("Landscape chat · ${opacity.toInt()}% opacity", style = CineType.Label, color = TextPrimary, modifier = Modifier.padding(top = 12.dp))
     Text("Below 100%, chat floats over the picture.", style = CineType.Caption, color = TextSecondary)
     Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 35f..100f, steps = 12,
         onValueChangeFinished = { change(options.copy(chatOpacity = opacity.toInt())) })

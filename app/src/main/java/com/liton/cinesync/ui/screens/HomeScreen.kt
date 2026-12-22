@@ -115,12 +115,12 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
         }
         if (films.isNotEmpty()) {
-            Text("Continue watching", style = CineType.H2, color = TextPrimary)
+            Text("Continue watching", Modifier.fillMaxWidth(), style = CineType.H2, color = TextPrimary)
             films.forEach { film ->
                 Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { open(film.code, film.wasHost) }
                     .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(film.title, style = CineType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(film.title, style = CineType.Label, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${film.code} · ${playTime(film.position)} / ${playTime(film.duration)}", style = CineType.Caption, color = TextSecondary)
                         Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp).background(InkCard)) {
                             Box(Modifier.fillMaxHeight().fillMaxWidth((film.position.toFloat() / film.duration.coerceAtLeast(1)).coerceIn(0f, 1f)).background(Violet))
@@ -135,7 +135,7 @@ fun HomeScreen(
         CineAction(
             if (creating) "Creating room…" else "Create room",
             onClick = { open(generateRoomCode(), true) },
-            icon = Icons.Rounded.Add, enabled = !busy, busy = creating,
+            icon = Icons.Rounded.Add, enabled = !busy, busy = creating, secondary = pair != null,
         )
         Spacer(Modifier.height(12.dp))
         CineAction(

@@ -758,21 +758,17 @@ private fun BoxScope.ChooseVideo(wide: Boolean, onChoose: () -> Unit, onRotate: 
 private fun TouchBlocker(onSeek: (Long) -> Unit, onTap: () -> Unit) {
     val currentTap by rememberUpdatedState(onTap)
     val currentSeek by rememberUpdatedState(onSeek)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .semantics {
-                contentDescription = "Video surface"
-                onClick(label = "Toggle playback controls") { onTap(); true }
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { currentTap() }, onDoubleTap = { point ->
-                    when {
-                        point.x < size.width * .42f -> currentSeek(-10_000L)
-                        point.x > size.width * .58f -> currentSeek(10_000L)
-                        else -> currentTap()
-                    }
-                })
-            },
-    )
+    Row(Modifier.fillMaxSize().semantics {
+        contentDescription = "Video surface"
+        onClick(label = "Toggle playback controls") { currentTap(); true }
+    }) {
+        // Only edge taps need to wait for a second tap. The centre reveals
+        // controls immediately, even during responsive site layout changes.
+        for (delta in listOf(-10_000L, 0L, 10_000L)) {
+            Spacer(Modifier.fillMaxHeight().weight(if (delta == 0L) .24f else .38f).pointerInput(delta) {
+                if (delta == 0L) detectTapGestures(onTap = { currentTap() })
+                else detectTapGestures(onTap = { currentTap() }, onDoubleTap = { currentSeek(delta) })
+            })
+        }
+    }
 }
