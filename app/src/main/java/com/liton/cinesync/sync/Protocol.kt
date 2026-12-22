@@ -34,6 +34,9 @@ object SyncConstants {
     /** Partner considered away after this long without a heartbeat. */
     const val PRESENCE_TIMEOUT_MS = 6_000L
 
+    /** Auto-play the next queued video after this countdown once a movie ends. */
+    const val AUTO_NEXT_SECONDS = 10
+
     /** How often to re-measure the clock offset. */
     const val CLOCK_RESYNC_INTERVAL_MS = 30_000L
 
@@ -76,6 +79,12 @@ enum class MessageType {
     // Manual-sync fallback
     @SerialName("SYNC_SUGGEST") SYNC_SUGGEST,
     @SerialName("FOLLOW") FOLLOW,
+
+    @SerialName("LIVE_REACTION") LIVE_REACTION,
+    @SerialName("UP_NEXT") UP_NEXT,
+    @SerialName("CANCEL_NEXT") CANCEL_NEXT,
+    @SerialName("PRESENCE") PRESENCE,
+    @SerialName("BREAK") BREAK,
 }
 
 @Serializable
@@ -117,4 +126,12 @@ data class Payload(
     val replyTo: String? = null,
     val replyText: String? = null,
     val replyName: String? = null,
+    val emoji: String? = null,
+    val targetId: String? = null,
+    val editedAt: Long? = null,
+    val sticker: String? = null,
+    val gif: String? = null,
+    val breakSeconds: Int? = null,
+    val bufferMs: Long? = null,
+    val watchVersion: Int? = null,
 )

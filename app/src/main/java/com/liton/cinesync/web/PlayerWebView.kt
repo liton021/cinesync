@@ -26,6 +26,7 @@ import com.liton.cinesync.sync.PlayerCommand
 import com.liton.cinesync.sync.PlayerHost
 import com.liton.cinesync.sync.PlayerState
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -63,7 +64,13 @@ class PlayerWebView @JvmOverloads constructor(
         val reportedAtMs: Long,
     )
 
-    private val webView = WebView(context)
+    private var webView = WebView(context)
+    private var destroyed = false
+    private var previousCrash = 0L
+    private var lowData = false
+    private var glow = false
+    var onRendererLost: ((retrying: Boolean) -> Unit)? = null
+    var onVisited: ((String, String) -> Unit)? = null
     private var listener: AgentEventListener? = null
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val frameReplies = LinkedHashMap<String, JavaScriptReplyProxy>()
@@ -121,6 +128,7 @@ class PlayerWebView @JvmOverloads constructor(
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (view !== webView) return
                 super.onPageStarted(view, url, favicon)
                 updatePictureAspect(0f)
                 frameCinemaAvailable.clear()
@@ -141,8 +149,10 @@ class PlayerWebView @JvmOverloads constructor(
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (view !== webView) return
                 super.onPageFinished(view, url)
                 if (!frameMessagingEnabled) injectAgentFallback()
+                if (url != null && url == view.url && url != "about:blank") onVisited?.invoke(url, view.title.orEmpty())
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -162,12 +172,7 @@ class PlayerWebView @JvmOverloads constructor(
                 view: WebView?,
                 detail: android.webkit.RenderProcessGoneDetail?,
             ): Boolean {
-                post {
-                    clearSiteFullscreen(informHost = true)
-                    removeAllViews()
-                    addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-                }
-                webView.loadUrl(lastKnownUrl ?: "about:blank")
+                if (view === webView && !destroyed) replaceRenderer()
                 return true
             }
         }
@@ -215,6 +220,34 @@ class PlayerWebView @JvmOverloads constructor(
         }
     }
 
+    // Android invalidates the WebView itself when its renderer dies. Never
+    // reload that instance. The outer FrameLayout stays attached to Compose.
+    internal fun replaceRenderer() {
+        val page = lastKnownUrl
+        val cinema = cinemaModeEnabled
+        val time = android.os.SystemClock.elapsedRealtime()
+        val retry = previousCrash == 0L || time - previousCrash > 30_000L
+        previousCrash = time
+        clearSiteFullscreen(informHost = true)
+        val old = webView
+        removeView(old)
+        frameStates.clear(); frameReplies.clear(); frameCinemaAvailable.clear()
+        selectedFrameId = null
+        documentStartScript = null
+        frameMessagingEnabled = false
+        cinemaModeEnabled = false
+        pictureAspect = 0f
+        webView = WebView(context)
+        old.destroy()
+        addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        configure()
+        setCinemaViewport(cinema)
+        if (page != null && page != "about:blank") {
+            onRendererLost?.invoke(retry)
+            if (retry) webView.loadUrl(page)
+        }
+    }
+
     /** Registers the agent before navigation in every supported frame. */
     private fun installFrameAgent() {
         val supportsMessages = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
@@ -234,7 +267,7 @@ class PlayerWebView @JvmOverloads constructor(
                         isMainFrame: Boolean,
                         replyProxy: JavaScriptReplyProxy,
                     ) {
-                        if (sourceOrigin.scheme != "http" && sourceOrigin.scheme != "https") return
+                        if (view !== webView || destroyed || sourceOrigin.scheme !in setOf("http", "https")) return
                         val raw = message.data ?: return
                         if (raw.length > MAX_BRIDGE_MESSAGE_CHARS) return
                         handleAgentMessage(raw, replyProxy, isMainFrame)
@@ -263,6 +296,7 @@ class PlayerWebView @JvmOverloads constructor(
                 "window.__cinesync&&window.__cinesync.setForceAudible($forceSiteVolume);",
                 null,
             )
+            webView.evaluateJavascript(optionsScript(), null)
         } catch (e: Exception) {
             listener?.onAgentLog("ERROR", "Agent injection failed: ${e.message}")
         }
@@ -374,7 +408,18 @@ class PlayerWebView @JvmOverloads constructor(
         if (informHost && view != null) onWebFullscreenChanged?.invoke(false)
     }
 
-    fun reload() = webView.reload()
+    private fun optionsMessage() = """{"command":"watchOptions","lowData":$lowData,"glow":$glow}"""
+    private fun optionsScript() = "window.__cinesync&&window.__cinesync.watchOptions($lowData,$glow);"
+
+    fun setWatchOptions(saveData: Boolean, ambient: Boolean) {
+        lowData = saveData
+        glow = ambient
+        broadcastCommand(optionsMessage(), optionsScript())
+    }
+
+    fun reload() {
+        if (webView.url == null && lastKnownUrl != null) webView.loadUrl(lastKnownUrl!!) else webView.reload()
+    }
     fun canGoBack(): Boolean = webView.canGoBack()
     fun goBack(): Boolean = if (webView.canGoBack()) { webView.goBack(); true } else false
     fun canGoForward(): Boolean = webView.canGoForward()
@@ -383,7 +428,9 @@ class PlayerWebView @JvmOverloads constructor(
     fun webView(): WebView = webView
 
     override fun send(command: PlayerCommand) {
+        val target = webView
         post {
+            if (destroyed || target !== webView) return@post
             if (command is PlayerCommand.SetCinemaMode) setCinemaViewport(command.enabled)
             dispatchPlayerCommand(command)
         }
@@ -397,6 +444,7 @@ class PlayerWebView @JvmOverloads constructor(
             is PlayerCommand.PauseAt -> """{"command":"pauseAt","positionMs":${command.positionMs}}"""
             is PlayerCommand.SeekTo -> """{"command":"seekTo","positionMs":${command.positionMs},"resumePlaying":${command.resumePlaying}}"""
             is PlayerCommand.SetRate -> """{"command":"setRate","rate":${command.rate}}"""
+            is PlayerCommand.SetQuality -> """{"command":"setQuality","height":${command.height ?: 0}}"""
             is PlayerCommand.SetCinemaMode -> """{"command":"setCinemaMode","enabled":${command.enabled}}"""
             PlayerCommand.GetState -> """{"command":"getState"}"""
         }
@@ -454,6 +502,7 @@ class PlayerWebView @JvmOverloads constructor(
         is PlayerCommand.PauseAt -> "window.__cinesync&&window.__cinesync.pauseAt(${command.positionMs});"
         is PlayerCommand.SeekTo -> "window.__cinesync&&window.__cinesync.seekTo(${command.positionMs},${command.resumePlaying});"
         is PlayerCommand.SetRate -> "window.__cinesync&&window.__cinesync.setRate(${command.rate});"
+        is PlayerCommand.SetQuality -> "window.__cinesync&&window.__cinesync.setQuality(${command.height ?: 0});"
         is PlayerCommand.SetCinemaMode -> "window.__cinesync&&window.__cinesync.setCinemaMode(${command.enabled});"
         PlayerCommand.GetState -> "window.__cinesync&&window.CinesyncBridge&&window.CinesyncBridge.onAgentEvent(JSON.stringify({type:'state',payload:JSON.parse(window.__cinesync.getState())}));"
     }
@@ -488,6 +537,7 @@ class PlayerWebView @JvmOverloads constructor(
                         try {
                             replyProxy.postMessage("""{"command":"setCinemaMode","enabled":$cinemaModeEnabled}""")
                             replyProxy.postMessage("""{"command":"setForceAudible","enabled":$forceSiteVolume}""")
+                            replyProxy.postMessage(optionsMessage())
                         } catch (_: Exception) { }
                     }
                 }
@@ -536,6 +586,14 @@ class PlayerWebView @JvmOverloads constructor(
                             stalled = payload["stalled"]?.jsonPrimitive?.content == "true",
                             hooked = hooks > 0,
                             hookCount = hooks,
+                            ended = payload["ended"]?.jsonPrimitive?.content == "true",
+                            qualityOptions = (payload["heights"] as? JsonArray)?.mapNotNull {
+                                it.jsonPrimitive.intOrNull?.takeIf { h -> h in 1..8640 }
+                            }?.distinct()?.sorted()?.take(20).orEmpty(),
+                            quality = payload["quality"]?.jsonPrimitive?.intOrNull?.takeIf { it in 1..8640 },
+                            bufferedMs = payload["bufferMs"]?.jsonPrimitive?.longOrNull?.coerceIn(0L, 600_000L),
+                            ambientRgb = if (glow) payload["rgb"]?.jsonPrimitive?.intOrNull?.takeIf { it in 0..0xffffff } else null,
+                            title = webView.title?.trim()?.take(100)?.takeUnless { it.startsWith("http") },
                         )
                         if (playerState.hooked) {
                             frameStates[frameId] = FrameState(
@@ -583,6 +641,10 @@ class PlayerWebView @JvmOverloads constructor(
         (if (!state.paused) 20.0 else 0.0) + minOf(state.durationMs / 60_000.0, 120.0)
 
     fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        onRendererLost = null
+        onVisited = null
         clearSiteFullscreen(informHost = false)
         onWebFullscreenChanged = null
         listener = null
@@ -601,10 +663,11 @@ class PlayerWebView @JvmOverloads constructor(
     }
 
     private inner class Bridge {
+        private val source = webView
         @android.webkit.JavascriptInterface
         fun onAgentEvent(raw: String) {
             if (raw.length > MAX_BRIDGE_MESSAGE_CHARS) return
-            post { handleAgentMessage(raw, null, null) }
+            post { if (!destroyed && source === webView) handleAgentMessage(raw, null, null) }
         }
 
         @android.webkit.JavascriptInterface

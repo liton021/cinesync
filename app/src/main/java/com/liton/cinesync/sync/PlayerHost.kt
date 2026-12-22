@@ -11,6 +11,12 @@ data class PlayerState(
     val stalled: Boolean = false,
     val hooked: Boolean = false,
     val hookCount: Int = 0,
+    val ended: Boolean = false,
+    val qualityOptions: List<Int> = emptyList(),
+    val quality: Int? = null,
+    val bufferedMs: Long? = null,
+    val ambientRgb: Int? = null,
+    val title: String? = null,
 )
 
 /**
@@ -29,6 +35,7 @@ sealed interface PlayerCommand {
     data class SeekTo(val positionMs: Long, val resumePlaying: Boolean) : PlayerCommand
     data class SetRate(val rate: Float) : PlayerCommand
     data class SetCinemaMode(val enabled: Boolean) : PlayerCommand
+    data class SetQuality(val height: Int?) : PlayerCommand
     data object GetState : PlayerCommand
 }
 

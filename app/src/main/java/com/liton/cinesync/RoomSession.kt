@@ -39,6 +39,7 @@ class RoomSession private constructor(context: Context, profile: Profile, transp
     private var networkCleanup: () -> Unit = {}
 
     init {
+        player.onRendererLost = engine::rendererLost
         player.setAgentListener(object : AgentEventListener {
             override fun onPlayerState(state: PlayerState) = engine.setPlayerState(state)
             override fun onAgentReady(hooks: Int) = Unit

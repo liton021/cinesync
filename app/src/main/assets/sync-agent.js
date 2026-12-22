@@ -34,6 +34,8 @@
   var playbackGuard = null;
   var qualityHold = null;
   var qualityGraceUntil = 0;
+  var lowData = false, manualHeight = 0, preference = null;
+  var ambient = false, sampleCanvas, sampledAt = -Infinity, rgb = null, blockedSource = null;
 
   function post(type, payload) {
     try {
@@ -168,6 +170,91 @@
     return 0;
   }
 
+  // Only act on a player exposing the actual active element and named renditions.
+  function renditions(el) {
+    try {
+      var hls = window.hls, tracks;
+      if (hls && hls.media === el && hls.levels) tracks = hls.levels;
+      else {
+        hls = null;
+        var players = window.videojs && window.videojs.getPlayers && window.videojs.getPlayers();
+        for (var key in players) {
+          var p = players[key];
+          if (p && p.qualityLevels && p.el() && p.el().contains(el)) { tracks = p.qualityLevels(); break; }
+        }
+      }
+      if (!tracks || tracks.length < 2 || tracks.length > 100) return null;
+      var list = Array.prototype.slice.call(tracks);
+      if (!list.every(function (t) { return Number.isInteger(t.height) && t.height > 0 && t.height <= 8640; })) return null;
+      var heights = list.map(function (t) { return t.height; }).filter(function (h, i, a) { return a.indexOf(h) === i; });
+      if (heights.length < 2) return null;
+      return { hls: hls, list: list, heights: heights.sort(function (a,b) { return a-b; }) };
+    } catch (e) { return null; }
+  }
+
+  function releasePreference() {
+    var old = preference;
+    preference = null;
+    if (old) try { old.release(); } catch (e) {}
+  }
+
+  function chooseQuality(el) {
+    try {
+      if (!cinemaModeEnabled || !el) { releasePreference(); return; }
+      var r = renditions(el);
+      if (preference && (!r || preference.el !== el || preference.src !== el.currentSrc ||
+          preference.list.length !== r.list.length || r.list.some(function (t,i) { return t !== preference.list[i]; }))) {
+        releasePreference(); manualHeight = 0;
+      }
+      if (!r || preference || (!manualHeight && !lowData)) return;
+      if (qualityHold) { qualityHold.release(); qualityHold = null; }
+      var hls = r.hls, list = r.list, release;
+      if (manualHeight && r.heights.indexOf(manualHeight) === -1) manualHeight = 0;
+      if (!manualHeight && !lowData) return;
+      var target = manualHeight || Math.max.apply(null, r.heights.filter(function (h) { return h <= 480; }).concat(r.heights[0]));
+      if (hls) {
+        var index = list.map(function (t) { return t.height; }).indexOf(target);
+        if (manualHeight) {
+          var previous = hls.autoLevelEnabled ? -1 : hls.currentLevel;
+          hls.nextLevel = index;
+          release = function () { if (hls.manualLevel === index || hls.nextLevel === index) hls.nextLevel = previous; };
+        } else {
+          if (!hls.autoLevelEnabled || hls.autoLevelCapping !== -1) return;
+          hls.autoLevelCapping = index;
+          release = function () { if (hls.autoLevelCapping === index) hls.autoLevelCapping = -1; };
+        }
+      } else {
+        var was = list.map(function (t) { return !!t.enabled; });
+        var enabled = list.map(function (t) { return manualHeight ? t.height === target : t.height <= target; });
+        if (!manualHeight && was.some(function (on) { return !on; })) return;
+        list.forEach(function (t, i) { t.enabled = enabled[i]; });
+        release = function () {
+          if (list.every(function (t,i) { return t.enabled === enabled[i]; })) list.forEach(function (t,i) { t.enabled = was[i]; });
+        };
+      }
+      preference = { el: el, src: el.currentSrc, list: list, release: release };
+    } catch (e) { manualHeight = 0; }
+  }
+
+  // Read one local swatch at most once per second. Protected or cross-origin
+  // pictures stay dark; never send pixels to the room or to a network service.
+  function swatch(el) {
+    if (!cinemaModeEnabled || !ambient || document.hidden || el.mediaKeys || !el.videoWidth ||
+        blockedSource === el.currentSrc || el.readyState < 2) return null;
+    var now = Date.now();
+    if (now - sampledAt < 1000) return rgb;
+    sampledAt = now;
+    try {
+      if (!sampleCanvas) { sampleCanvas = document.createElement('canvas'); sampleCanvas.width = 6; sampleCanvas.height = 4; }
+      var c = sampleCanvas.getContext('2d', { willReadFrequently: true });
+      c.drawImage(el, 0, 0, 6, 4);
+      var data = c.getImageData(0, 0, 6, 4).data, red = 0, green = 0, blue = 0;
+      for (var i = 0; i < data.length; i += 4) { red += data[i]; green += data[i+1]; blue += data[i+2]; }
+      rgb = (Math.round(red/24) << 16) | (Math.round(green/24) << 8) | Math.round(blue/24);
+      return rgb;
+    } catch (e) { blockedSource = el.currentSrc; sampleCanvas = null; rgb = null; return null; }
+  }
+
   // Leave selection to the player's adaptive bitrate algorithm. When its
   // buffer is nearly empty, give it a temporary ceiling for upcoming segments.
   // Do not touch manual selections, existing caps, or fixed-quality sources.
@@ -211,6 +298,8 @@
 
   function adaptQuality(el) {
     try {
+      chooseQuality(el);
+      if (preference) return;
       var now = Date.now();
       var active = cinemaModeEnabled && el && el.isConnected && el.tagName === 'VIDEO' &&
         !el.paused && !el.ended && !el.seeking && !el.error && isFinite(el.duration);
@@ -447,10 +536,18 @@
     if (!el || !el.isConnected) el = pickPrimary();
     if (!el) return null;
     primary = el;
+    var options = cinemaModeEnabled && renditions(el);
+    var ahead = null;
+    try { if (el.buffered.length) ahead = Math.round(bufferedAhead(el) * 1000); } catch (e) {}
     return {
       pos: Math.round((el.currentTime || 0) * 1000),
       dur: Math.round((el.duration && isFinite(el.duration) ? el.duration : 0) * 1000),
       paused: !!el.paused,
+      ended: !!el.ended,
+      bufferMs: ahead,
+      heights: options ? options.heights : [],
+      quality: preference && manualHeight || 0,
+      rgb: swatch(el),
       pictureAspect: cinemaAvailable && el.videoHeight ? el.videoWidth / el.videoHeight : 0,
       rate: el.playbackRate || 1.0,
       stalled: !el.paused && !el.ended && !el.seeking && el.readyState < 3,
@@ -481,6 +578,21 @@
   var api = {
     getState: function () { return JSON.stringify(snapshot() || {}); },
     rememberPlayback: rememberPlayback,
+
+    setQuality: function (height) {
+      withMedia(function (el) {
+        var options = renditions(el);
+        if (height && (!options || options.heights.indexOf(height) < 0)) return;
+        releasePreference(); manualHeight = height || 0;
+        chooseQuality(el); report('state', true);
+      });
+    },
+
+    watchOptions: function (saveData, glow) {
+      if (lowData !== !!saveData) { releasePreference(); manualHeight = 0; }
+      lowData = !!saveData; ambient = !!glow;
+      chooseQuality(primary);
+    },
 
     setForceAudible: function (enabled) {
       forceAudible = !!enabled;
@@ -589,6 +701,8 @@
         case 'pauseAt': api.pauseAt(message.positionMs); break;
         case 'seekTo': api.seekTo(message.positionMs, !!message.resumePlaying); break;
         case 'setRate': api.setRate(message.rate); break;
+        case 'setQuality': api.setQuality(message.height); break;
+        case 'watchOptions': api.watchOptions(message.lowData, message.glow); break;
         case 'setCinemaMode': api.setCinemaMode(!!message.enabled); break;
         case 'rememberPlayback': rememberPlayback(); break;
         case 'setForceAudible': api.setForceAudible(!!message.enabled); break;

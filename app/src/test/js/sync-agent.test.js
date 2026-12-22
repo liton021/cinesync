@@ -196,6 +196,61 @@ test('Video.js keeps lower renditions available, releases on exit and respects s
   assert.deepEqual(enabled(), [true, false, true]);
 });
 
+test('manual HLS selection, data saver and Auto stay local without seeking', () => {
+  const { window, video, api, sample } = page();
+  const hls = window.hls = { media: video, autoLevelEnabled: true, autoLevelCapping: -1, currentLevel: 2,
+    levels: [360, 480, 720].map(height => ({ height, bitrate: height * 1000 })) };
+  assert.deepEqual(JSON.parse(api.getState()).heights, [360, 480, 720]);
+  api.watchOptions(true, false);
+  assert.equal(hls.autoLevelCapping, 1);
+  api.setQuality(720); sample(0.2);
+  assert.equal(hls.autoLevelCapping, -1);
+  assert.equal(hls.nextLevel, 2);
+  api.setQuality(1080);
+  assert.equal(JSON.parse(api.getState()).quality, 720);
+  api.setQuality(0);
+  assert.equal(hls.nextLevel, -1);
+  assert.equal(hls.autoLevelCapping, 1);
+  api.watchOptions(false, false);
+  assert.equal(hls.autoLevelCapping, -1);
+  assert.equal(video.currentTime, 32);
+  assert.equal(video.paused, false);
+});
+
+test('Video.js selection restores original tracks and rejects unavailable levels', () => {
+  const { window, video, api } = page();
+  const tracks = [1080, 360, 720].map(height => ({ height, enabled: true }));
+  window.videojs = { getPlayers: () => ({ p: { el: () => ({ contains: el => el === video }), qualityLevels: () => tracks } }) };
+  api.setQuality(720);
+  assert.deepEqual(tracks.map(t => t.enabled), [false, false, true]);
+  api.setQuality(0);
+  assert.deepEqual(tracks.map(t => t.enabled), [true, true, true]);
+  video.ended = true;
+  assert.equal(JSON.parse(api.getState()).ended, true);
+  window.videojs = null;
+  assert.deepEqual(JSON.parse(api.getState()).heights, []);
+});
+
+test('ambient glow is opt-in and inaccessible sources stop sampling', () => {
+  const { document, video, api, advance } = page();
+  video.videoWidth = 900;
+  let reads = 0;
+  document.createElement = () => ({ getContext: () => ({ drawImage() {}, getImageData() {
+    reads++; if (reads > 1) throw new Error('protected');
+    return { data: Array(24).fill([44, 77, 99, 255]).flat() };
+  } }) });
+  const rgb = () => JSON.parse(api.getState()).rgb;
+  assert.equal(rgb(), null);
+  api.watchOptions(false, true);
+  assert.equal(rgb(), 0x2c4d63);
+  assert.equal(rgb(), 0x2c4d63);
+  advance(1500);
+  assert.equal(rgb(), null);
+  advance(1500);
+  assert.equal(rgb(), null);
+  assert.equal(reads, 2);
+});
+
 test('nested player frames collapse wrapper pages around the video and restore them', () => {
   function element(tag, parent = null) {
     const attrs = {};

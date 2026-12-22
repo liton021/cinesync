@@ -40,6 +40,11 @@ data class SyncUiState(
     val queue: List<QueueItem> = emptyList(),
     val queueBusy: Boolean = false,
     val queueError: String? = null,
+    val liveReactions: List<LiveReaction> = emptyList(),
+    val breakUntilMs: Long? = null,
+    val autoNext: AutoNextCountdown? = null,
+    val manualResume: Boolean = false,
+    val needsReload: Boolean = false,
     /**
      * The page both phones are meant to be showing. Set when either this
      * device or the partner picks a link, so the UI's "no content yet"
@@ -61,6 +66,9 @@ data class ChatMessage(
     val reply: ChatReply? = null,
     val reactions: Map<String, String> = emptyMap(),
     val myReaction: String? = null,
+    val edited: Boolean = false,
+    val sticker: String? = null,
+    val gifUrl: String? = null,
 )
 
 /**
@@ -117,6 +125,8 @@ class SyncEngine(
     private var awaitingLiveState = false
     private var deferredRestore: SavedRoomState? = null
     private var pendingPlayback: PendingPlayback? = null
+    private val moments = WatchMoments(_state, scope, now, { type, payload -> send(type, payload) },
+        { item -> playQueuedItem(item.id, automatic = true) }, ::pauseForDisconnect)
 
     private data class PendingPlayback(
         val positionMs: Long, val playing: Boolean, val rate: Float,
@@ -126,6 +136,10 @@ class SyncEngine(
     }
 
     fun setPlayerState(playerState: PlayerState) {
+        if (_state.value.manualResume && playerState.hooked && !playerState.paused) {
+            player.send(PlayerCommand.Pause)
+            return
+        }
         // A seek sent while the page is loading can be lost. Keep the desired
         // position until media metadata exists and the WebView confirms it.
         val pending = pendingPlayback
@@ -172,6 +186,25 @@ class SyncEngine(
             waitingForPartner = holding,
             manualMode = state.manualMode && !playerState.hooked,
         )
+        moments.onPlayer(playerState)
+    }
+
+    fun rendererLost(retrying: Boolean) {
+        val s = state.value
+        if (s.contentUrl == null) return
+        val p = s.localPlayer
+        moments.cancelNext(true)
+        if (pendingPlayback == null) pendingPlayback = PendingPlayback(sampledPosition(p, now()),
+            retrying && !p.paused && !s.manualResume && !s.waitingForPartner, lastRate, now())
+        _state.value = s.copy(needsReload = !retrying, autoNext = null, localPlayer = p.copy(hooked = false, ended = false))
+        if (retrying) showAction("Restoring your video…")
+        if (s.roomRole == RoomRole.Guest && s.onlineTogether) scope.launch { send(MessageType.STATE_REQ) }
+    }
+
+    fun retryPlayer() {
+        val url = state.value.contentUrl ?: return
+        _state.value = state.value.copy(needsReload = false)
+        player.load(url)
     }
 
     // Agent ticks on the two phones rarely land at the same instant. Compare
@@ -198,6 +231,7 @@ class SyncEngine(
 
     private suspend fun startRoom(code: String, requestedRole: RoomRole) {
         val network = _state.value.networkAvailable
+        moments.resetRoom()
         resetPlayback()
         clock.reset()
         receivedHistory = false
@@ -216,6 +250,7 @@ class SyncEngine(
             partnerName = peer?.name,
             networkAvailable = network,
         )
+        moments.connectionChanged()
         transport.loadRoomState()?.let { saved ->
             if (saved.url.startsWith("https://", true) || saved.url.startsWith("http://", true)) {
                 applyContentUrl(saved.url, fromPartner = false)
@@ -252,7 +287,9 @@ class SyncEngine(
         }
     }
 
-    fun loadUrl(url: String) {
+    fun loadUrl(url: String) = openUrl(url, false)
+
+    private fun openUrl(url: String, automatic: Boolean) {
         val cleaned = url.trim().take(4096)
         if (!cleaned.startsWith("http://", true) && !cleaned.startsWith("https://", true)) {
             _state.value = _state.value.copy(toast = "Please enter a valid web link")
@@ -260,7 +297,13 @@ class SyncEngine(
         }
         applyContentUrl(cleaned, fromPartner = false)
         persistPlayback(force = true)
-        scope.launch { send(MessageType.URL, Payload(url = cleaned)) }
+        if (automatic) startQueuedPlayback()
+        scope.launch { send(MessageType.URL, Payload(url = cleaned, playing = true.takeIf { automatic })) }
+    }
+
+    private fun startQueuedPlayback() {
+        pendingPlayback = PendingPlayback(0L, true, 1f, now())
+        _state.value = state.value.copy(localPlayer = PlayerState(paused = false))
     }
 
     /**
@@ -275,6 +318,7 @@ class SyncEngine(
         resetPlayback()
         _state.value = _state.value.copy(
             contentUrl = url,
+            needsReload = false,
             localPlayer = PlayerState(),
             toast = if (fromPartner) null else _state.value.toast,
         )
@@ -283,6 +327,7 @@ class SyncEngine(
     }
 
     private fun resetPlayback() {
+        moments.resetMedia()
         manualSyncRequested = false
         lastPeerReportAtMs = null
         clearPartnerWait()
@@ -346,6 +391,7 @@ class SyncEngine(
     }
 
     fun onLocalPlay(positionMs: Long) {
+        resumeByChoice()
         recordControl(positionMs, playing = true, local = true)
         player.send(PlayerCommand.Play)
         showAction("You played the video")
@@ -354,6 +400,7 @@ class SyncEngine(
     }
 
     fun onLocalPause(positionMs: Long) {
+        moments.cancelNext(true)
         recordControl(positionMs, playing = false, local = true)
         player.send(PlayerCommand.Pause)
         showAction("You paused the video")
@@ -362,6 +409,7 @@ class SyncEngine(
     }
 
     fun onLocalSeek(positionMs: Long, resume: Boolean) {
+        moments.cancelNext(true)
         recordControl(positionMs, resume, local = true)
         player.send(PlayerCommand.SeekTo(positionMs, resume))
         showAction("You moved to ${positionLabel(positionMs)}")
@@ -378,16 +426,34 @@ class SyncEngine(
         scope.launch { send(MessageType.RATE, Payload(pos = positionMs, rate = safeRate)) }
     }
 
-    fun sendChat(text: String, reply: ChatReply? = null) {
+    fun sendSticker(key: String, reply: ChatReply? = null) {
+        val label = CHAT_STICKERS[key] ?: return
+        sendMessage(label, reply, key)
+    }
+
+    fun sendChat(text: String, reply: ChatReply? = null) = sendMessage(text, reply, null)
+
+    private fun sendMessage(text: String, reply: ChatReply?, sticker: String?) {
         val safe = text.trim().take(CHAT_TEXT_LIMIT)
         if (safe.isEmpty() || _state.value.roomCode == null) return
         setTyping(false)
         val quoted = reply?.let { reference -> _state.value.chatMessages.firstOrNull { it.id == reference.id } }
         val message = newMessage(MessageType.CHAT, Payload(text = safe, name = displayName,
+            sticker = sticker, gif = safe.takeIf(::supportedGifUrl),
             replyTo = quoted?.id, replyText = quoted?.text?.take(160),
             replyName = quoted?.let { if (it.mine) displayName else it.senderName ?: "Partner" }?.take(40)), SyncMessage.newId("chat"))
         appendChat(message, ChatDelivery.SENDING)
         deliverChat(message)
+    }
+
+    suspend fun editChat(id: String, text: String): Boolean {
+        val safe = text.trim()
+        val s = state.value
+        val line = s.chatMessages.firstOrNull { it.id == id && it.mine && it.sticker == null } ?: return false
+        if (safe.isEmpty() || safe.length > CHAT_TEXT_LIMIT || !s.networkAvailable || !s.isConnected ||
+            line.delivery in setOf(ChatDelivery.SENDING, ChatDelivery.FAILED)) return false
+        if (line.text == safe) return true
+        return transport.editChat(id, safe) && state.value.roomCode == s.roomCode
     }
 
     fun retryChat(messageId: String) {
@@ -419,6 +485,9 @@ class SyncEngine(
             id = "$from:$id", text = text, mine = from == participantId,
             senderName = payload.name?.trim()?.take(40)?.takeIf { it.isNotBlank() },
             delivery = delivery,
+            edited = (payload.editedAt ?: 0) > 0,
+            sticker = payload.sticker?.takeIf { it in CHAT_STICKERS },
+            gifUrl = payload.gif?.takeIf { it == text && supportedGifUrl(it) },
             reply = payload.replyTo?.takeIf { it.length <= 200 }?.let {
                 ChatReply(it, payload.replyText.orEmpty().take(160), payload.replyName.orEmpty().take(40))
             },
@@ -452,8 +521,9 @@ class SyncEngine(
         reactions: Map<String, Map<String, String>> = emptyMap(), initialSnapshot: Boolean = false) {
         val history = messages.mapNotNull { message ->
             val id = "${message.from}:${message.id}"
-            chatWires[id] = message
-            message.toChat(delivery[id] ?: ChatDelivery.SENT)?.copy(
+            val wire = chatWires[id]?.takeIf { (it.payload.editedAt ?: 0) > (message.payload.editedAt ?: 0) } ?: message
+            chatWires[id] = wire
+            wire.toChat(delivery[id] ?: ChatDelivery.SENT)?.copy(
                 reactions = reactions[id].orEmpty(), myReaction = reactions[id]?.get(participantId))
         }
         val current = _state.value.chatMessages
@@ -485,7 +555,46 @@ class SyncEngine(
 
     fun setNetworkAvailable(available: Boolean) {
         _state.value = _state.value.copy(networkAvailable = available)
+        moments.connectionChanged()
         if (!available) setTyping(false)
+    }
+
+    private fun pauseForDisconnect() {
+        val s = state.value
+        if (s.roomCode == null || s.contentUrl == null || s.manualResume) return
+        val position = sampledPosition(s.localPlayer, now())
+        recordControl(position, false, local = true)
+        _state.value = state.value.copy(manualResume = true)
+        player.send(PlayerCommand.Pause)
+        if (!s.localPlayer.hooked) pendingPlayback = PendingPlayback(position, false, lastRate, now())
+        persistPlayback(force = true)
+        showAction("Connection lost · Tap Play when you're ready")
+        if (s.isConnected && s.networkAvailable) scope.launch {
+            send(MessageType.PAUSE, Payload(pos = position, reason = "offline"))
+        }
+    }
+
+    private fun resumeByChoice() {
+        moments.cancelNext(true)
+        moments.setBreak(0)
+        _state.value = state.value.copy(manualResume = false)
+    }
+
+    fun takeBreak(minutes: Int) {
+        if (minutes !in listOf(2, 5, 10) || !state.value.onlineTogether) return
+        val p = playerForControl() ?: return
+        onLocalPause(p.positionMs)
+        moments.setBreak(minutes * 60)
+        scope.launch { send(MessageType.BREAK, Payload(pos = p.positionMs, breakSeconds = minutes * 60, url = state.value.contentUrl)) }
+    }
+
+    fun sendReaction(emoji: String, heart: Boolean = false) =
+        moments.reaction(emoji, SyncMessage.newId("emoji"), mine = true, heart = heart)
+
+    fun cancelNext() = moments.cancelNext(true)
+
+    fun selectQuality(height: Int?) {
+        if (height == null || height in state.value.localPlayer.qualityOptions) player.send(PlayerCommand.SetQuality(height))
     }
 
     fun syncNow() {
@@ -550,12 +659,15 @@ class SyncEngine(
 
     fun removeFromQueue(id: String) = queueChange { transport.removeFromQueue(id) }
 
-    fun playQueuedItem(id: String) {
+    fun playQueuedItem(id: String) = playQueuedItem(id, automatic = false)
+
+    private fun playQueuedItem(id: String, automatic: Boolean) {
         val state = _state.value
         if (state.queueBusy) return
         if (!state.isConnected || !state.networkAvailable) { showMessage("Reconnect before changing the video"); return }
         val item = state.queue.firstOrNull { it.id == id } ?: return
-        loadUrl(item.url)
+        moments.cancelNext(true)
+        openUrl(item.url, automatic)
         removeFromQueue(id)
         showAction("Playing ${item.title}")
     }
@@ -625,6 +737,7 @@ class SyncEngine(
         typingJob?.cancel()
         partnerTypingJob?.cancel()
         actionJob?.cancel()
+        moments.resetRoom()
         seenMessages.clear()
         pendingSeen.clear()
         manualSyncRequested = false
@@ -633,7 +746,7 @@ class SyncEngine(
         transport.close()
         clock.reset()
         resetPlayback()
-        _state.value = SyncUiState()
+        _state.value = SyncUiState(networkAvailable = state.value.networkAvailable)
     }
 
     /** Also called when the app goes into the background. */
@@ -657,19 +770,22 @@ class SyncEngine(
         heartbeatJob = scope.launch {
             while (isActive) {
                 delay(SyncConstants.HEARTBEAT_INTERVAL_MS)
+                moments.tick()
                 val time = now()
                 val stall = partnerStallAtMs
                 if (stall != null && time - stall >= SyncConstants.PRESENCE_TIMEOUT_MS) {
                     clearPartnerWait(resume = true)
                 }
-                if (_state.value.waitingForPartner || pausedByPage) continue
                 val p = _state.value.localPlayer
-                if (p.hooked) {
+                if (_state.value.waitingForPartner || pausedByPage || !p.hooked) {
+                    if (_state.value.onlineTogether) send(MessageType.PRESENCE, Payload(watchVersion = 1))
+                } else {
                     send(
                         MessageType.HEARTBEAT,
                         Payload(
                             pos = sampledPosition(p, time), playing = !p.paused,
                             rate = p.rate, stalled = p.stalled && !p.paused,
+                            bufferMs = p.bufferedMs, watchVersion = 1,
                         ),
                     )
                 }
@@ -682,7 +798,7 @@ class SyncEngine(
         driftJob = scope.launch {
             while (isActive) {
                 delay(1_000)
-                if (!_state.value.isConnected || _state.value.manualMode || partnerStallAtMs != null) continue
+                if (!_state.value.isConnected || _state.value.manualMode || _state.value.manualResume || partnerStallAtMs != null) continue
                 val atMs = lastPositionAtMs ?: continue
                 val time = now()
                 val expectedLocal = lastRoomPositionMs + if (lastPlaying) ((time - atMs) * lastRate).toLong() else 0L
@@ -763,6 +879,8 @@ class SyncEngine(
                 playing = !local.paused,
                 rate = local.rate,
                 stalled = local.stalled,
+                breakSeconds = moments.breakRemaining(),
+                reason = "manual".takeIf { state.manualResume },
             ),
         )
     }
@@ -770,11 +888,13 @@ class SyncEngine(
     private fun CoroutineScope.handleEvent(event: RoomEvent) {
         when (event) {
             is RoomEvent.ChatHistory -> restoreChat(event.messages, event.delivery, event.reactions, event.initialSnapshot)
-            is RoomEvent.Queue -> _state.value = _state.value.copy(queue = event.items.take(QUEUE_LIMIT))
+            is RoomEvent.Queue -> {
+                _state.value = _state.value.copy(queue = event.items.take(QUEUE_LIMIT))
+                state.value.autoNext?.let { if (it.item !in event.items) moments.cancelNext(false) }
+            }
             is RoomEvent.ChatStatus -> updateChatStatus(event.messageId, event.delivery)
             is RoomEvent.Message -> handleMessage(event.message)
             is RoomEvent.PartnerPresence -> {
-                if (!event.present) clearPartnerWait(resume = true)
                 if (!event.present && awaitingLiveState) {
                     awaitingLiveState = false
                     deferredRestore?.let(::restoreSavedPosition)
@@ -783,6 +903,7 @@ class SyncEngine(
                     partnerPresent = event.present, partnerName = transport.partner.value?.name ?: _state.value.partnerName,
                     partnerTyping = event.present && _state.value.partnerTyping,
                 )
+                moments.connectionChanged()
                 if (event.present) launch {
                     sendHello()
                     if (awaitingLiveState || _state.value.contentUrl == null) send(MessageType.STATE_REQ) else sendState()
@@ -793,12 +914,16 @@ class SyncEngine(
                 _state.value = _state.value.copy(
                     connectionStatus = event.status, isConnected = event.status == ConnectionStatus.CONNECTED,
                 )
+                moments.connectionChanged()
                 if (event.status == ConnectionStatus.CONNECTED && !wasConnected) launch {
                     sendHello()
                     send(MessageType.STATE_REQ)
                 }
             }
-            is RoomEvent.Failed -> _state.value = _state.value.copy(toast = event.reason, connectionStatus = ConnectionStatus.ERROR, isConnected = false)
+            is RoomEvent.Failed -> {
+                _state.value = _state.value.copy(toast = event.reason, connectionStatus = ConnectionStatus.ERROR, isConnected = false)
+                moments.connectionChanged()
+            }
         }
     }
 
@@ -812,7 +937,7 @@ class SyncEngine(
     }
 
     private suspend fun sendHello() = send(MessageType.HELLO, Payload(
-        name = displayName, role = if (_state.value.roomRole == RoomRole.Host) "host" else "guest",
+        name = displayName, role = if (_state.value.roomRole == RoomRole.Host) "host" else "guest", watchVersion = 1,
     ))
 
     // A relay POST can take longer than the next button press. Launch replies
@@ -821,24 +946,28 @@ class SyncEngine(
         if (msg.from == participantId || !seenIds.add("${msg.from}:${msg.id}")) return
         while (seenIds.size > 256) seenIds.remove(seenIds.first())
         val p = msg.payload
+        if (msg.type != MessageType.BYE) moments.life(p.watchVersion == 1)
 
         when (msg.type) {
             MessageType.HELLO -> {
                 _state.value = _state.value.copy(partnerName = p.name ?: "Partner", partnerPresent = true)
+                moments.connectionChanged()
                 // A new arrival has no playback position to send back yet.
                 launch {
                     if (_state.value.contentUrl == null || awaitingLiveState) send(MessageType.STATE_REQ) else sendState()
                 }
             }
             MessageType.BYE -> {
-                clearPartnerWait(resume = true)
                 _state.value = _state.value.copy(partnerPresent = false)
+                moments.connectionChanged()
             }
             MessageType.URL -> {
                 val url = p.url?.take(4096) ?: return
                 if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
+                    val changed = url != state.value.contentUrl
                     applyContentUrl(url, fromPartner = true)
                     persistPlayback(force = true)
+                    if (changed && p.playing == true) startQueuedPlayback()
                 }
             }
             MessageType.PLAY, MessageType.PAUSE, MessageType.SEEK, MessageType.RATE -> {
@@ -846,10 +975,12 @@ class SyncEngine(
                 val receivedAt = now()
                 val sentAt = localSendTime(msg, receivedAt)
                 if (!acceptControl(sentAt)) return
+                if (msg.type == MessageType.PLAY) resumeByChoice() else moments.cancelNext(false)
+                if (msg.type == MessageType.PAUSE && p.reason == "offline") _state.value = state.value.copy(manualResume = true)
                 val playing = when (msg.type) {
                     MessageType.PLAY -> true
                     MessageType.PAUSE -> false
-                    else -> p.playing ?: lastPlaying
+                    else -> !state.value.manualResume && (p.playing ?: lastPlaying)
                 }
                 val transitMs = if (playing) receivedAt - sentAt else 0L
                 val target = (pos + transitMs).coerceAtLeast(0L)
@@ -874,10 +1005,11 @@ class SyncEngine(
                 })
                 persistPlayback(force = true)
             }
-            MessageType.HEARTBEAT, MessageType.BUFFERING -> handlePlayerReport(msg)
+            MessageType.PRESENCE -> Unit
+            MessageType.HEARTBEAT, MessageType.BUFFERING -> if (!state.value.manualResume) handlePlayerReport(msg)
             MessageType.STATE_REQ -> launch { sendState() }
             MessageType.STATE -> {
-                if (_state.value.roomRole == RoomRole.Host && _state.value.contentUrl != null && !awaitingLiveState) return
+                if (_state.value.roomRole == RoomRole.Host && _state.value.contentUrl != null && !awaitingLiveState && p.reason != "manual") return
                 // A phone joining later may have no page loaded yet; adopt the
                 // room's link before seeking, so both phones end up on one video.
                 val remoteUrl = p.url?.take(4096)
@@ -891,7 +1023,9 @@ class SyncEngine(
                 val receivedAt = now()
                 val sentAt = localSendTime(msg, receivedAt)
                 if (sentAt < (lastPositionAtMs ?: 0L)) return
-                val playing = p.playing == true
+                if (p.reason == "manual") _state.value = state.value.copy(manualResume = true)
+                p.breakSeconds?.takeIf { it in 1..600 }?.let { moments.setBreak(it) }
+                val playing = p.playing == true && !state.value.manualResume
                 val target = pos + if (playing) receivedAt - sentAt else 0L
                 recordControl(target, playing, local = false)
                 lastRate = p.rate?.coerceIn(0.25f, 3f) ?: 1f
@@ -924,6 +1058,21 @@ class SyncEngine(
                     _state.value = _state.value.copy(partnerTyping = false)
                 }
             }
+            MessageType.LIVE_REACTION -> {
+                moments.reaction(p.emoji ?: return, "${msg.from}:${msg.id}", mine = false, heart = p.active == true)
+            }
+            MessageType.UP_NEXT -> moments.receiveNext(p, now() - localSendTime(msg, now()))
+            MessageType.CANCEL_NEXT -> p.reason?.let { moments.cancelNext(false, it) }
+            MessageType.BREAK -> {
+                if (p.url != state.value.contentUrl || p.breakSeconds !in listOf(120, 300, 600)) return
+                val time = now()
+                val sentAt = localSendTime(msg, time)
+                if (!acceptControl(sentAt)) return
+                val pos = p.pos?.coerceAtLeast(0) ?: return
+                recordControl(pos, false, local = false)
+                player.send(PlayerCommand.PauseAt(pos))
+                moments.setBreak(checkNotNull(p.breakSeconds) - ((time - sentAt) / 1000).toInt())
+            }
             MessageType.AGENT_READY, MessageType.SYNC_SUGGEST, MessageType.FOLLOW -> Unit
         }
     }
@@ -953,12 +1102,13 @@ class SyncEngine(
             return
         }
         if (p.stalled == true && p.playing != false) {
-            // A resize, seek or quality switch can briefly drain the decoder.
-            // Only wait when a second heartbeat confirms a sustained stall.
+            // An exhausted buffer on both phones warrants an earlier hold.
+            // Missing measurements (including legacy clients) require confirmation.
             val previous = partnerStallAtMs
             partnerStallAtMs = receivedAt
             val state = _state.value
-            if (previous != null && receivedAt - previous < SyncConstants.PRESENCE_TIMEOUT_MS &&
+            val starved = (p.bufferMs ?: -1L) in 0L..250L && (state.localPlayer.bufferedMs ?: -1L) in 0L..1_500L
+            if ((starved || previous != null && receivedAt - previous < SyncConstants.PRESENCE_TIMEOUT_MS) &&
                 !state.waitingForPartner && state.localPlayer.hooked && !state.localPlayer.paused && !state.localPlayer.stalled
             ) {
                 _state.value = state.copy(waitingForPartner = true)

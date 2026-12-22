@@ -56,6 +56,7 @@ interface RoomTransport {
 
     suspend fun markChatsSeen(ids: Set<String>) {}
     suspend fun reactToChat(id: String, emoji: String?): Boolean = false
+    suspend fun editChat(id: String, text: String): Boolean = false
     suspend fun addToQueue(item: QueueItem): Boolean = false
     suspend fun removeFromQueue(id: String): Boolean = false
 

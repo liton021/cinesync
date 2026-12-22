@@ -22,6 +22,8 @@ import com.liton.cinesync.sync.MessageType
 import com.liton.cinesync.sync.SyncMessage
 import com.liton.cinesync.sync.QueueItem
 import com.liton.cinesync.sync.CHAT_REACTIONS
+import com.liton.cinesync.sync.CHAT_TEXT_LIMIT
+import com.liton.cinesync.sync.supportedGifUrl
 import com.liton.cinesync.sync.QUEUE_LIMIT
 import com.liton.cinesync.sync.validVideoUrl
 import kotlinx.coroutines.CancellationException
@@ -287,6 +289,28 @@ internal class FirebaseRoomTransport(
             true
         } catch (_: TimeoutCancellationException) { false }
         catch (error: CancellationException) { throw error } catch (_: Exception) { false }
+    }
+
+    override suspend fun editChat(id: String, text: String): Boolean {
+        val active = session ?: return false
+        if (!active.connected || text.isBlank() || text.length > CHAT_TEXT_LIMIT || !id.startsWith("$clientId:")) return false
+        val key = active.chatKeys[id] ?: return false
+        return try {
+            withTimeout(12_000) {
+                val ref = active.room.child("chat/$key")
+                ref.get().awaitResult()
+                ref.transact { row ->
+                    if (row.child("from").value != clientId || row.child("id").value != id.substringAfter(':') ||
+                        row.child("type").value != "CHAT" || row.child("payload/sticker").value != null) return@transact false
+                    // Update only these fields. Receipts, original quotes and reactions survive edits.
+                    row.child("payload/text").value = text
+                    row.child("payload/gif").value = text.takeIf(::supportedGifUrl)
+                    row.child("payload/editedAt").value = ServerValue.TIMESTAMP
+                    true
+                } != null
+            }
+        } catch (_: TimeoutCancellationException) { false }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { false }
     }
 
     override suspend fun addToQueue(item: QueueItem): Boolean {

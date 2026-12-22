@@ -103,6 +103,13 @@ class FirebaseRoomSmokeTest {
                     awaitCondition { hostEvents.filterIsInstance<RoomEvent.ChatHistory>().any { it.delivery[chatId] == ChatDelivery.SEEN } }
                     assertTrue(guest.transport.reactToChat(chatId, "❤️"))
                     awaitCondition { hostEvents.filterIsInstance<RoomEvent.ChatHistory>().any { it.reactions[chatId]?.get(guest.id) == "❤️" } }
+                    assertFalse(guest.transport.editChat(chatId, "Not mine"))
+                    assertTrue(host.transport.editChat(chatId, "Updated probe"))
+                    awaitCondition { guestEvents.filterIsInstance<RoomEvent.ChatHistory>().any { history ->
+                        history.messages.any { it.payload.text == "Updated probe" && it.payload.editedAt != null } &&
+                            history.reactions[chatId]?.get(guest.id) == "❤️"
+                    } }
+                    assertTrue(hostEvents.filterIsInstance<RoomEvent.ChatHistory>().last().delivery[chatId] == ChatDelivery.SEEN)
                     assertTrue(host.transport.addToQueue(QueueItem("probe", "https://example.com/next", "Next video", "host")))
                     awaitCondition { guestEvents.filterIsInstance<RoomEvent.Queue>().lastOrNull()?.items?.size == 1 }
                     val queueId = guestEvents.filterIsInstance<RoomEvent.Queue>().last().items.single().id

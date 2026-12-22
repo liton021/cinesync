@@ -50,7 +50,10 @@ internal class PreferencesRoomCache(private val store: DataStore<Preferences>) :
             for (incoming in messages) {
                 val previous = combined[incoming.id]
                 // A late write callback or stale snapshot cannot remove a delivery receipt.
-                combined[incoming.id] = incoming.copy(delivery = previous?.delivery?.advanceTo(incoming.delivery) ?: incoming.delivery)
+                val newer = previous != null && (previous.message.payload.editedAt ?: 0) > (incoming.message.payload.editedAt ?: 0)
+                combined[incoming.id] = incoming.copy(
+                    message = if (newer) checkNotNull(previous).message else incoming.message,
+                    delivery = previous?.delivery?.advanceTo(incoming.delivery) ?: incoming.delivery)
             }
             val ordered = combined.values.sortedBy { it.remoteKey }
             val keep = ordered.takeLast(CHAT_HISTORY_LIMIT).mapTo(hashSetOf()) { it.id }

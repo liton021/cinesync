@@ -21,12 +21,14 @@ class RoomFeaturesTest {
         val sent = mutableListOf<SyncMessage>()
         val seen = mutableListOf<Set<String>>()
         val reactions = mutableListOf<Pair<String, String?>>()
+        val edits = mutableListOf<Pair<String, String>>()
         val queue = mutableListOf<QueueItem>()
         override fun events() = inbox
         override suspend fun send(message: SyncMessage) { sent += message }
         override suspend fun sendChat(message: SyncMessage): Boolean { sent += message; return true }
         override suspend fun markChatsSeen(ids: Set<String>) { seen += ids }
         override suspend fun reactToChat(id: String, emoji: String?): Boolean { reactions += id to emoji; return true }
+        override suspend fun editChat(id: String, text: String): Boolean { edits += id to text; return true }
         override suspend fun addToQueue(item: QueueItem): Boolean {
             queue += item; inbox.emit(RoomEvent.Queue(queue.toList())); return true
         }
@@ -137,5 +139,93 @@ class RoomFeaturesTest {
         assertEquals(listOf("https://example.com/one"), player.urls)
         assertEquals(listOf("Second"), engine.state.value.queue.map { it.title })
         assertEquals("https://example.com/one", relay.sent.last { it.type == MessageType.URL }.payload.url)
+    }
+
+    private val watching = PlayerState(positionMs = 30_000, durationMs = 120_000, paused = false, hooked = true)
+
+    @Test fun onlyARealDisconnectPausesAndReconnectCannotRestartTheMovie() = runTest {
+        val relay = Relay(); val player = Player()
+        val engine = SyncEngine(player, relay, backgroundScope, "me", now = { testScheduler.currentTime })
+        engine.joinRoom("ABCDEF"); engine.loadUrl("https://example.com/movie"); engine.setPlayerState(watching)
+        relay.inbox.emit(RoomEvent.PartnerPresence(false)); advanceTimeBy(8_000)
+        assertTrue(player.commands.isEmpty())
+        relay.inbox.emit(RoomEvent.PartnerPresence(true))
+        engine.setNetworkAvailable(false); advanceTimeBy(5_999); engine.setNetworkAvailable(true)
+        advanceTimeBy(1_000); assertTrue(player.commands.isEmpty())
+        relay.inbox.emit(RoomEvent.PartnerPresence(false)); advanceTimeBy(6_001)
+        assertEquals(PlayerCommand.Pause, player.commands.last())
+        relay.inbox.emit(RoomEvent.PartnerPresence(true))
+        relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "stale", from = "them", type = MessageType.STATE,
+            roomTs = 0, payload = Payload(pos = 40_000, playing = true))))
+        assertTrue(engine.state.value.manualResume && engine.state.value.localPlayer.paused)
+        assertTrue(player.commands.none { it is PlayerCommand.SeekTo && it.resumePlaying })
+        engine.togglePlayback(); assertEquals(PlayerCommand.Play, player.commands.last())
+        assertFalse(engine.state.value.manualResume)
+    }
+
+    @Test fun endOfMediaCountdownCanBeCancelledAndCannotDoubleAdvance() = runTest {
+        val relay = Relay(); val player = Player()
+        val engine = SyncEngine(player, relay, backgroundScope, "me", now = { testScheduler.currentTime })
+        engine.createRoom("ABCDEF"); engine.loadUrl("https://example.com/now")
+        engine.addToQueue("https://example.com/next", "Next"); runCurrent()
+        val end = watching.copy(paused = true, ended = true, positionMs = 120_000)
+        engine.setPlayerState(end); runCurrent(); assertEquals(10, engine.state.value.autoNext?.secondsLeft)
+        val id = relay.sent.single { it.type == MessageType.UP_NEXT }.payload.reason
+        relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "cancel", from = "them", type = MessageType.CANCEL_NEXT,
+            roomTs = 0, payload = Payload(reason = id))))
+        engine.setPlayerState(end); advanceTimeBy(12_000); assertEquals(1, player.urls.size)
+        engine.setPlayerState(watching); engine.setPlayerState(end); advanceTimeBy(9_999)
+        assertEquals(1, player.urls.size); advanceTimeBy(2); runCurrent()
+        assertEquals(listOf("https://example.com/now", "https://example.com/next"), player.urls)
+        assertTrue(relay.queue.isEmpty()); assertNull(engine.state.value.autoNext)
+        assertTrue(relay.sent.last { it.type == MessageType.URL }.payload.playing == true)
+    }
+
+    @Test fun breaksHoldPlaybackAndLiveHeartsExpireWithoutWritingChat() = runTest {
+        val relay = Relay(); val player = Player()
+        val engine = SyncEngine(player, relay, backgroundScope, "me", now = { testScheduler.currentTime })
+        engine.createRoom("ABCDEF"); engine.loadUrl("https://example.com/now"); engine.setPlayerState(watching)
+        relay.inbox.emit(RoomEvent.PartnerPresence(true))
+        engine.takeBreak(2); engine.sendReaction("❤️", true); runCurrent()
+        assertEquals(120_000L, engine.state.value.breakUntilMs)
+        assertTrue(engine.state.value.liveReactions.single().heart)
+        assertTrue(relay.sent.any { it.type == MessageType.BREAK && it.payload.breakSeconds == 120 })
+        assertTrue(relay.reactions.isEmpty() && engine.state.value.chatMessages.isEmpty())
+        advanceTimeBy(120_001)
+        assertNull(engine.state.value.breakUntilMs); assertTrue(engine.state.value.liveReactions.isEmpty())
+        assertTrue(engine.state.value.localPlayer.paused)
+        engine.togglePlayback(); assertFalse(engine.state.value.localPlayer.paused)
+    }
+
+    @Test fun aLateSnapshotCannotUndoAnEditOrGenerateAnotherNotification() = runTest {
+        val relay = Relay(); val engine = SyncEngine(Player(), relay, backgroundScope, "me", now = { 0 })
+        engine.joinRoom("ABCDEF"); val mine = chat("1", "me"); val theirs = chat("2")
+        relay.inbox.emit(RoomEvent.ChatHistory(listOf(mine, theirs)))
+        assertFalse(engine.editChat("them:2", "wrong")); assertTrue(engine.editChat("me:1", "Corrected"))
+        assertEquals(listOf("me:1" to "Corrected"), relay.edits)
+        relay.inbox.emit(RoomEvent.ChatHistory(listOf(mine.copy(payload = Payload(text = "Corrected", editedAt = 100))),
+            delivery = mapOf("me:1" to ChatDelivery.SEEN)))
+        relay.inbox.emit(RoomEvent.ChatHistory(listOf(mine, theirs)))
+        val line = engine.state.value.chatMessages.first()
+        assertEquals("Corrected", line.text); assertTrue(line.edited); assertEquals(ChatDelivery.SEEN, line.delivery)
+        assertNull(engine.state.value.chatNotice)
+        engine.sendSticker("popcorn"); runCurrent(); assertEquals("popcorn", engine.state.value.chatMessages.last().sticker)
+        engine.sendChat("https://media.tenor.com/test.gif"); runCurrent(); assertNotNull(engine.state.value.chatMessages.last().gifUrl)
+        assertFalse(supportedGifUrl("https://media.tenor.com.example.com/test.gif"))
+        assertEquals("https://example.org/film", sharedVideoLink("My film\nhttps://example.org/film"))
+        assertNull(sharedVideoLink("file:///storage/movie"))
+    }
+
+    @Test fun crashRestoresMetadataAndStarvedStreamsHoldWithoutWaitingForAnotherReport() = runTest {
+        val relay = Relay(); val player = Player()
+        val engine = SyncEngine(player, relay, backgroundScope, "me", now = { testScheduler.currentTime })
+        engine.createRoom("ABCDEF"); engine.loadUrl("https://example.com/movie")
+        engine.setPlayerState(watching); engine.rendererLost(true)
+        advanceTimeBy(1_100); engine.setPlayerState(watching.copy(positionMs = 0, paused = true))
+        assertEquals(PlayerCommand.SeekTo(31_100, true), player.commands.last())
+        engine.setPlayerState(watching.copy(positionMs = 31_100, bufferedMs = 500))
+        relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "stall", from = "them", type = MessageType.HEARTBEAT,
+            roomTs = 0, payload = Payload(playing = true, stalled = true, bufferMs = 100))))
+        assertTrue(engine.state.value.waitingForPartner); assertEquals(PlayerCommand.Pause, player.commands.last())
     }
 }
