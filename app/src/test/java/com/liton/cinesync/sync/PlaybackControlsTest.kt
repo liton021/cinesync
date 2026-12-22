@@ -69,6 +69,31 @@ class PlaybackControlsTest {
     }
 
     @Test
+    fun sharedBreakAndHeartReachTheOtherScreenWithoutAutoplayOrChat() = runTest {
+        val room = Room(this)
+        room.watchTogether()
+        val host = room.host.engine
+        val guest = room.guest.engine
+        advanceTimeBy(1_000)
+        host.takeBreak(2)
+        host.sendReaction("❤️", heart = true)
+        runCurrent()
+        assertTrue(guest.state.value.liveReactions.single().let { it.heart && !it.mine })
+        assertTrue(guest.state.value.chatMessages.isEmpty())
+        assertEquals(3_721_000L, guest.state.value.breakUntilMs)
+        assertEquals(864_121_000L, host.state.value.breakUntilMs)
+        advanceTimeBy(120_001)
+        for (engine in listOf(host, guest)) {
+            val s = engine.state.value
+            assertTrue(s.localPlayer.paused && s.manualResume && s.breakUntilMs == null)
+            assertTrue(s.liveReactions.isEmpty())
+        }
+        guest.togglePlayback(); runCurrent()
+        assertTrue(!host.state.value.localPlayer.paused && !host.state.value.manualResume)
+        assertEquals(PlayerCommand.PlayAt(120_000), room.host.commands.last())
+    }
+
+    @Test
     fun eitherPhoneCanPauseSkipAndResumeMidMovie() = runTest {
         val room = Room(this)
         room.watchTogether()

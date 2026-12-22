@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.liton.cinesync.R
+import androidx.compose.ui.res.stringResource
 import com.liton.cinesync.data.RoomHistoryEntry
 import com.liton.cinesync.data.ContinueFilm
 import com.liton.cinesync.data.PairedRoom
@@ -61,7 +62,7 @@ fun HomeScreen(
     var error by remember { mutableStateOf<String?>(null) }
     val busy = opening != null
     var confirmForget by remember { mutableStateOf(false) }
-    var inviteResult by remember(pair?.code) { mutableStateOf<String?>(null) }
+    var inviteResult by remember(pair?.code) { mutableStateOf<Int?>(null) }
 
     fun open(code: String, host: Boolean) {
         if (opening != null) return
@@ -84,9 +85,9 @@ fun HomeScreen(
         Text("Ready for a movie night?", style = CineType.Body, color = TextSecondary)
         Spacer(Modifier.height(23.dp))
         if (pendingLink != null) {
-            Text("Choose a room for this link", style = CineType.Label, color = Lilac)
+            Text(stringResource(R.string.choose_link_room), style = CineType.Label, color = Lilac)
             Text(pendingLink, maxLines = 2, overflow = TextOverflow.Ellipsis, style = CineType.Caption, color = TextSecondary)
-            TextButton(onClick = onDiscardLink) { Text("Dismiss link") }
+            TextButton(onClick = onDiscardLink) { Text(stringResource(R.string.dismiss_link)) }
         }
         if (pair != null) {
             val invitation = together.invite?.takeIf { together.code == pair.code }
@@ -97,25 +98,25 @@ fun HomeScreen(
                     invited = false
                 }
             }
-            if (invited) Text("${together.invite?.sender} invited you to watch ❤️", color = Mint, style = CineType.Label)
-            CineAction(if (invited) "Accept invitation" else "Our room · ${pair.partner}",
+            if (invited && invitation != null) Text(stringResource(R.string.invite_received, invitation.sender), color = Mint, style = CineType.Label)
+            CineAction(if (invited) stringResource(R.string.accept_invite) else stringResource(R.string.our_room, pair.partner),
                 onClick = { open(pair.code, pair.wasHost) }, enabled = !busy, busy = opening == pair.code)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = !busy && inviteResult != "Sending…", onClick = {
-                    inviteResult = "Sending…"
-                    scope.launch { inviteResult = if (onInvite(pair.code)) "Invitation sent" else "Could not send. Try again." }
-                }) { Text("Invite partner") }
+                TextButton(enabled = !busy && inviteResult != R.string.sending, onClick = {
+                    inviteResult = R.string.sending
+                    scope.launch { inviteResult = if (onInvite(pair.code)) R.string.invite_sent else R.string.invite_error }
+                }) { Text(stringResource(R.string.invite_partner)) }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { confirmForget = true }) { Text("Unpair") }
+                TextButton(onClick = { confirmForget = true }) { Text(stringResource(R.string.unpair)) }
             }
-            inviteResult?.let { Text(it, style = CineType.Caption, color = TextSecondary) }
+            inviteResult?.let { Text(stringResource(it), style = CineType.Caption, color = if (it == R.string.invite_error) Coral else TextSecondary) }
             if (together.code == pair.code) together.schedule?.takeIf { it > System.currentTimeMillis() }?.let {
-                Text("Next movie night · ${movieDate(it)}", style = CineType.Caption, color = Lilac)
+                Text(stringResource(R.string.next_date, movieDate(it)), style = CineType.Caption, color = Lilac)
             }
             Spacer(Modifier.height(12.dp))
         }
         if (films.isNotEmpty()) {
-            Text("Continue watching", Modifier.fillMaxWidth(), style = CineType.H2, color = TextPrimary)
+            Text(stringResource(R.string.continue_watching), Modifier.fillMaxWidth(), style = CineType.H2, color = TextPrimary)
             films.forEach { film ->
                 Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { open(film.code, film.wasHost) }
                     .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -126,7 +127,7 @@ fun HomeScreen(
                             Box(Modifier.fillMaxHeight().fillMaxWidth((film.position.toFloat() / film.duration.coerceAtLeast(1)).coerceIn(0f, 1f)).background(Violet))
                         }
                     }
-                    Text("Resume", Modifier.padding(start = 20.dp), color = Violet, style = CineType.Label)
+                    Text(stringResource(R.string.resume_film), Modifier.padding(start = 20.dp), color = Violet, style = CineType.Label)
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -164,15 +165,16 @@ fun HomeScreen(
             onDismiss = { joining = false; error = null }, onJoin = { open(it, false) },
         )
     }
-    if (confirmForget) AlertDialog(onDismissRequest = { confirmForget = false }, title = { Text("Unpair this phone?") },
-        text = { Text("Remove the Home shortcut and invitation listener. The shared room and its members stay available.") },
-        confirmButton = { TextButton(onClick = { onForget(); confirmForget = false }) { Text("Unpair") } },
-        dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } })
+    if (confirmForget) AlertDialog(onDismissRequest = { confirmForget = false }, title = { Text(stringResource(R.string.unpair_phone)) },
+        text = { Text(stringResource(R.string.unpair_hint)) },
+        confirmButton = { TextButton(onClick = { onForget(); confirmForget = false }) { Text(stringResource(R.string.unpair)) } },
+        dismissButton = { TextButton(onClick = { confirmForget = false }) { Text(stringResource(R.string.cancel_action)) } })
     if (reminder != null) AlertDialog(onDismissRequest = onDismissReminder,
-        title = { Text("Movie night · $reminder") }, text = { Text("Open this room?") },
+        title = { Text("${stringResource(R.string.movie_night)} · $reminder") }, text = { Text(stringResource(R.string.open_question)) },
         confirmButton = { TextButton(enabled = !busy, onClick = {
-            onDismissReminder(); open(reminder, history.firstOrNull { it.code == reminder }?.wasHost ?: false)
-        }) { Text("Open room") } }, dismissButton = { TextButton(onClick = onDismissReminder) { Text("Later") } })
+            onDismissReminder(); open(reminder, pair?.takeIf { it.code == reminder }?.wasHost
+                ?: history.firstOrNull { it.code == reminder }?.wasHost ?: false)
+        }) { Text(stringResource(R.string.open_room)) } }, dismissButton = { TextButton(onClick = onDismissReminder) { Text(stringResource(R.string.later)) } })
 }
 
 private val posters = listOf(R.drawable.orbit, R.drawable.forest, R.drawable.skyline)

@@ -24,11 +24,11 @@ class MovieReminder : BroadcastReceiver() {
         prefs.edit().remove(room).apply()
         if (!RoomService.notificationsAllowed(context) || System.currentTimeMillis() - time > 3_600_000L) return
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Movie nights", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.movie_night), NotificationManager.IMPORTANCE_DEFAULT))
         val open = Intent(context, MainActivity::class.java).setAction(OPEN).setData(intent.data).putExtra("room", room)
         val tap = PendingIntent.getActivity(context, 52, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         manager.notify(room, 202, NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("It's movie night!").setContentText("Join your partner in $room")
+            .setContentTitle(context.getString(R.string.night_now)).setContentText(context.getString(R.string.night_notification, room))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(tap).build())
     }
 

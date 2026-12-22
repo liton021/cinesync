@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.liton.cinesync.ui.theme.*
 import kotlin.math.roundToLong
+import com.liton.cinesync.R
+import androidx.compose.ui.res.stringResource
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
@@ -80,13 +82,15 @@ internal fun PlaybackTimeline(
     val shown = preview?.let { (it.toDouble() * durationMs).roundToLong() } ?: positionMs
     val progress = if (durationMs > 0L) (shown.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val left = (durationMs - shown).coerceAtLeast(0L)
-    val finish = LocalTime.now().plusSeconds((left / 1000 / rate.coerceIn(.25f, 3f)).toLong())
-        .format(DateTimeFormatter.ofPattern("h:mm a"))
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(modifier.fillMaxWidth()) {
-        if (remaining && preview == null && durationMs > 0L) Text("${playTime(left)} left · Ends around $finish",
-            Modifier.align(Alignment.TopCenter).offset(y = (-12).dp).background(Color.Black.copy(.78f), CircleShape).padding(horizontal = 10.dp),
-            style = CineType.Caption, color = TextPrimary, maxLines = 1)
+        if (remaining && preview == null && durationMs > 0L) {
+            val formatter = remember { DateTimeFormatter.ofPattern("h:mm a") }
+            val finish = LocalTime.now().plusSeconds((left / 1000 / rate.coerceIn(.25f, 3f)).toLong()).format(formatter)
+            Text(stringResource(R.string.finish_time, playTime(left), finish),
+                Modifier.align(Alignment.TopCenter).offset(y = (-12).dp).background(Color.Black.copy(.78f), CircleShape).padding(horizontal = 10.dp),
+                style = CineType.Caption, color = TextPrimary, maxLines = 1)
+        }
         Row(
             Modifier.fillMaxWidth().padding(start = if (fullscreen) 20.dp else 8.dp, end = 0.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -120,7 +124,7 @@ internal fun PlaybackTimeline(
                 )
                 }
                 Text(if (remaining) "−${playTime(left)}" else playTime(durationMs),
-                    Modifier.clickable(onClickLabel = "Toggle remaining time") { remaining = !remaining }
+                    Modifier.clickable(onClickLabel = stringResource(R.string.toggle_remaining)) { remaining = !remaining }
                         .padding(vertical = 12.dp), style = CineType.Caption, color = TextPrimary, maxLines = 1)
             } else Spacer(Modifier.weight(1f))
             IconButton(onClick = onToggleFullscreen) {

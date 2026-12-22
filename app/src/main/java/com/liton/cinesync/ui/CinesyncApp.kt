@@ -9,6 +9,8 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.liton.cinesync.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.liton.cinesync.MainActivity
 import com.liton.cinesync.RoomSession
@@ -50,7 +52,8 @@ fun CinesyncApp() {
     LaunchedEffect(incoming, main?.reminderRoom) {
         if (incoming != null || main?.reminderRoom != null) screen = if (uiState.roomCode != null) Screen.ROOM else Screen.HOME
         if (uiState.roomCode != null && main?.reminderRoom != null) {
-            engine.showMessage(if (main.reminderRoom == uiState.roomCode) "It's movie night!" else "Movie night in ${main.reminderRoom}. Leave this room to switch.")
+            engine.showMessage(if (main.reminderRoom == uiState.roomCode) context.getString(R.string.night_now)
+                else context.getString(R.string.night_other_room, main.reminderRoom))
             main.consumeReminder()
         }
     }
@@ -84,13 +87,14 @@ fun CinesyncApp() {
         return
     }
     if (screen == Screen.ROOM && main != null && incoming != null && !inPip) {
-        AlertDialog(onDismissRequest = { main.consumeLink() }, title = { Text("Watch this link?") },
+        AlertDialog(onDismissRequest = { main.consumeLink() }, title = { Text(stringResource(R.string.watch_link)) },
             text = { Text(incoming, maxLines = 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            confirmButton = { TextButton(onClick = { engine.loadUrl(incoming); main.consumeLink() }, enabled = uiState.isConnected) { Text("Open in room") } },
+            confirmButton = { TextButton(onClick = { engine.loadUrl(incoming); main.consumeLink() },
+                enabled = uiState.isConnected && uiState.networkAvailable) { Text(stringResource(R.string.open_in_room)) } },
             dismissButton = { Column {
                 TextButton(onClick = { engine.addToQueue(incoming, ""); main.consumeLink() },
-                    enabled = uiState.isConnected && !uiState.queueBusy) { Text("Add to queue") }
-                TextButton(onClick = { main.consumeLink() }) { Text("Cancel") }
+                    enabled = uiState.isConnected && uiState.networkAvailable && !uiState.queueBusy) { Text(stringResource(R.string.add_queue)) }
+                TextButton(onClick = { main.consumeLink() }) { Text(stringResource(R.string.cancel_action)) }
             } })
     }
     when (screen) {

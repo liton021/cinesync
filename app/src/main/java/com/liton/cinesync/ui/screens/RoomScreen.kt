@@ -32,7 +32,9 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
-import androidx.compose.material.icons.rounded.ViewSidebar
+import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,6 +56,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -553,9 +556,11 @@ private fun RoomHeader(
                 DropdownMenuItem(text = { Text("Queue ($queueCount)") },
                     leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, null) }, onClick = { onMenuOpenChange(false); onQueue() })
                 DropdownMenuItem(text = { Text("Landscape chat width") },
-                    leadingIcon = { Icon(Icons.Rounded.ViewSidebar, null) }, onClick = { onMenuOpenChange(false); onChatWidth() })
-                DropdownMenuItem(text = { Text("Picture & data") }, onClick = { onMenuOpenChange(false); onPictureOptions() })
-                if (onMovieNight != null) DropdownMenuItem(text = { Text("Movie night") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ViewSidebar, null) }, onClick = { onMenuOpenChange(false); onChatWidth() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.picture_data)) }, leadingIcon = { Icon(Icons.Rounded.Tune, null) },
+                    onClick = { onMenuOpenChange(false); onPictureOptions() })
+                if (onMovieNight != null) DropdownMenuItem(text = { Text(stringResource(R.string.movie_night)) },
+                    leadingIcon = { Icon(Icons.Rounded.Movie, null) },
                     onClick = { onMenuOpenChange(false); onMovieNight() })
                 if (onLive != null) Row {
                     LIVE_REACTIONS.forEach { emoji -> IconButton(onClick = { onMenuOpenChange(false); onLive(emoji, emoji == "❤️") },

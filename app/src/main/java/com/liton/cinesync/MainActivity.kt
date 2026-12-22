@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             Intent.ACTION_SEND -> if (intent.type == "text/plain") {
                 sharedLink = sharedVideoLink(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty())
-                if (sharedLink == null) android.widget.Toast.makeText(this, "Share a web link to watch together.", android.widget.Toast.LENGTH_SHORT).show()
+                if (sharedLink == null) android.widget.Toast.makeText(this, R.string.share_link_hint, android.widget.Toast.LENGTH_SHORT).show()
             }
             MovieReminder.OPEN -> reminderRoom = intent.getStringExtra("room")?.takeIf { it.matches(Regex("[A-Z0-9]{4,8}")) }
         }

@@ -143,6 +143,34 @@ class RoomFeaturesTest {
 
     private val watching = PlayerState(positionMs = 30_000, durationMs = 120_000, paused = false, hooked = true)
 
+    @Test fun aBriefRadioHandoffDoesNotReuseAnExpiredHeartbeat() = runTest {
+        val relay = Relay(); val player = Player()
+        val engine = SyncEngine(player, relay, backgroundScope, "me", now = { testScheduler.currentTime })
+        engine.createRoom("ABCDEF"); engine.loadUrl("https://example.com/movie"); engine.setPlayerState(watching)
+        relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "hello", from = "them", type = MessageType.HELLO,
+            roomTs = 0, payload = Payload(watchVersion = 1))))
+        advanceTimeBy(1_500); engine.setNetworkAvailable(false)
+        advanceTimeBy(4_400); engine.setNetworkAvailable(true)
+        advanceTimeBy(300); assertFalse(engine.state.value.manualResume)
+        relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "keepalive", from = "them", type = MessageType.PRESENCE,
+            roomTs = 0, payload = Payload(watchVersion = 1))))
+        advanceTimeBy(5_900); assertTrue(player.commands.isEmpty())
+        advanceTimeBy(2_000); assertTrue(engine.state.value.manualResume)
+        assertEquals(listOf(PlayerCommand.Pause), player.commands)
+    }
+
+    @Test fun aRepeatedRendererFailureFreezesTheCheckpointUntilManualReload() = runTest {
+        val relay = Relay(); val player = Player()
+        val engine = SyncEngine(player, relay, backgroundScope, "me", now = { testScheduler.currentTime })
+        engine.createRoom("ABCDEF"); engine.loadUrl("https://example.com/movie"); engine.setPlayerState(watching)
+        engine.rendererLost(true); advanceTimeBy(2_000); engine.rendererLost(false)
+        assertTrue(engine.state.value.needsReload && engine.state.value.localPlayer.paused)
+        advanceTimeBy(60_000); engine.retryPlayer()
+        engine.setPlayerState(watching.copy(positionMs = 0, paused = true))
+        assertEquals(PlayerCommand.SeekTo(32_000, false), player.commands.last())
+        assertFalse(engine.state.value.needsReload)
+    }
+
     @Test fun onlyARealDisconnectPausesAndReconnectCannotRestartTheMovie() = runTest {
         val relay = Relay(); val player = Player()
         val engine = SyncEngine(player, relay, backgroundScope, "me", now = { testScheduler.currentTime })

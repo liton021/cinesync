@@ -197,17 +197,29 @@ class SyncEngine(
         if (s.contentUrl == null) return
         val p = s.localPlayer
         moments.cancelNext(true)
-        if (pendingPlayback == null) pendingPlayback = PendingPlayback(sampledPosition(p, now()),
-            retrying && !p.paused && !s.manualResume && !s.waitingForPartner, lastRate, now())
-        _state.value = s.copy(needsReload = !retrying, autoNext = null, localPlayer = p.copy(hooked = false, ended = false))
+        val time = now()
+        val position = pendingPlayback?.position(time) ?: sampledPosition(p, time)
+        if (!retrying) {
+            // A second crash must stop the first attempt's running clock. Time
+            // spent deciding whether to retry is not time spent watching.
+            recordControl(position, playing = false, local = true)
+            pendingPlayback = PendingPlayback(position, false, lastRate, time)
+        } else if (pendingPlayback == null) {
+            pendingPlayback = PendingPlayback(position, !p.paused && !s.manualResume && !s.waitingForPartner, lastRate, time)
+        }
+        _state.value = state.value.copy(needsReload = !retrying,
+            localPlayer = state.value.localPlayer.copy(hooked = false, ended = false))
         if (retrying) showAction("Restoring your video…")
-        if (s.roomRole == RoomRole.Guest && s.onlineTogether) scope.launch { send(MessageType.STATE_REQ) }
+        if (retrying && s.roomRole == RoomRole.Guest && s.onlineTogether) scope.launch { send(MessageType.STATE_REQ) }
     }
 
     fun retryPlayer() {
         val url = state.value.contentUrl ?: return
         _state.value = state.value.copy(needsReload = false)
         player.load(url)
+        if (state.value.roomRole == RoomRole.Guest && state.value.onlineTogether && !state.value.manualResume) {
+            scope.launch { send(MessageType.STATE_REQ) }
+        }
     }
 
     // Agent ticks on the two phones rarely land at the same instant. Compare

@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
@@ -15,6 +16,7 @@ import com.liton.cinesync.sync.signaling.ConnectionStatus
 import com.liton.cinesync.ui.components.ChatPanel
 import com.liton.cinesync.ui.screens.RoomScreen
 import com.liton.cinesync.ui.screens.PlayerOptions
+import com.liton.cinesync.ui.screens.FilmPreferences
 import com.liton.cinesync.data.WatchPreferences
 import com.liton.cinesync.data.ContinueFilm
 import com.liton.cinesync.data.PairedRoom
@@ -138,6 +140,28 @@ class RoomExperienceTest {
         compose.onAllNodes(isToggleable())[0].performClick()
         compose.runOnIdle { assertEquals(720, choice); assertTrue(options.lowData) }
         capture("picture-and-data")
+    }
+
+    @Test fun bengaliWatchPreferencesRenderAndRemainUsableAtPhoneWidth() {
+        var options by mutableStateOf(WatchPreferences(chatOpacity = 65))
+        val config = android.content.res.Configuration(compose.activity.resources.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn-BD"))
+        }
+        val localized = compose.activity.createConfigurationContext(config)
+        compose.setContent {
+            CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides config) {
+                CinesyncTheme {
+                    androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                        Column(Modifier.padding(20.dp)) { FilmPreferences(options) { options = it } }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("ডেটা সাশ্রয়").assertIsDisplayed()
+        compose.onNodeWithText("% অপাসিটি", substring = true).assertIsDisplayed()
+        compose.onAllNodes(isToggleable())[1].performClick()
+        compose.runOnIdle { assertTrue(options.glow && !options.lowData && options.chatOpacity == 65) }
+        capture("picture-and-data-bn")
     }
 
     @Test fun homeShowsPairedRoomAndContinueWatchingUsesSavedRole() {

@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import com.liton.cinesync.R
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -159,7 +161,7 @@ fun BrowserScreen(
                 if (onFavourite != null) IconButton(onClick = { onFavourite(page, webView.webView().title.orEmpty()) }, enabled = validVideoUrl(page)) {
                     val saved = favourites.any { it.url == page }
                     Icon(if (saved) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                        if (saved) "Remove favourite" else "Save favourite", tint = if (saved) Amber else TextPrimary)
+                        stringResource(if (saved) R.string.remove_favourite else R.string.add_favourite), tint = if (saved) Amber else TextPrimary)
                 }
                 IconButton(onClick = { returnToPage(); webView.goBack() }, enabled = back) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous web page")
@@ -173,13 +175,13 @@ fun BrowserScreen(
                 IconButton(onClick = ::returnToPage) { Icon(Icons.Rounded.Language, "Return to web page") }
             }
             CineAction(
-                if (landing) "Open in room" else "Watch",
+                if (landing) stringResource(R.string.open_in_room) else "Watch",
                 onClick = {
                     val target = if (editing || landing) address else currentPage().ifBlank { address }
                     open(target, inRoom = true)
                 },
                 modifier = Modifier.weight(1f, fill = false).widthIn(max = 540.dp),
-                icon = Icons.Rounded.PlayArrow, enabled = address.isNotBlank(),
+                icon = if (landing) Icons.Rounded.PlayArrow else null, enabled = address.isNotBlank(),
             )
         }
     }
@@ -190,10 +192,10 @@ private fun Shortcuts(onPick: (String) -> Unit, favourites: List<SavedPage>, his
     onFavourite: ((String, String) -> Unit)?, onClearHistory: () -> Unit) {
     var showHistory by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
-    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear browsing history?") },
-        text = { Text("This clears the visited pages on this phone. Your favourites stay saved.") },
-        confirmButton = { TextButton(onClick = { onClearHistory(); confirmClear = false }) { Text("Clear history") } },
-        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } })
+    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text(stringResource(R.string.clear_question)) },
+        text = { Text(stringResource(R.string.clear_hint)) },
+        confirmButton = { TextButton(onClick = { onClearHistory(); confirmClear = false }) { Text(stringResource(R.string.clear_history)) } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.cancel_action)) } })
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier.widthIn(max = 540.dp).fillMaxWidth().verticalScroll(rememberScrollState())
@@ -205,23 +207,23 @@ private fun Shortcuts(onPick: (String) -> Unit, favourites: List<SavedPage>, his
             Spacer(Modifier.height(22.dp))
             if (onFavourite != null) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(!showHistory, { showHistory = false }, label = { Text("Favourites") })
-                    FilterChip(showHistory, { showHistory = true }, label = { Text("History") })
+                    FilterChip(!showHistory, { showHistory = false }, label = { Text(stringResource(R.string.favourites)) })
+                    FilterChip(showHistory, { showHistory = true }, label = { Text(stringResource(R.string.history)) })
                 }
                 val pages = if (showHistory) history else favourites
-                if (pages.isEmpty()) Text(if (showHistory) "No visits yet on this phone." else "Tap the star while browsing to save a page.",
+                if (pages.isEmpty()) Text(stringResource(if (showHistory) R.string.no_visits else R.string.favourites_hint),
                     style = CineType.Caption, color = TextSecondary)
-                if (showHistory && history.isNotEmpty()) TextButton(onClick = { confirmClear = true }) { Text("Clear history") }
+                if (showHistory && history.isNotEmpty()) TextButton(onClick = { confirmClear = true }) { Text(stringResource(R.string.clear_history)) }
                 pages.forEach { page ->
                     Row(Modifier.fillMaxWidth().clickable { onPick(page.url) }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(page.title, maxLines = 1, style = CineType.Label)
+                            Text(page.title, maxLines = 1, style = CineType.Label, color = TextPrimary)
                             Text(android.net.Uri.parse(page.url).host.orEmpty(), maxLines = 1, style = CineType.Caption, color = TextSecondary)
                         }
                         val saved = favourites.any { it.url == page.url }
                         IconButton(onClick = { onFavourite(page.url, page.title) }) { Icon(
                             if (saved) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                            if (saved) "Remove favourite" else "Save favourite", tint = if (saved) Amber else TextSecondary) }
+                            stringResource(if (saved) R.string.remove_favourite else R.string.add_favourite), tint = if (saved) Amber else TextSecondary) }
                     }
                 }
                 Spacer(Modifier.height(20.dp))

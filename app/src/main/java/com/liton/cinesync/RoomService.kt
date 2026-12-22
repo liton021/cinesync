@@ -54,9 +54,9 @@ class RoomService : Service() {
                                 .setAction(replyToken).putExtra("room", state.roomCode).putExtra("message", notice.id)
                             val flags = PendingIntent.FLAG_CANCEL_CURRENT or
                                 (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-                            val reply = NotificationCompat.Action.Builder(R.drawable.ic_notification, "Reply",
+                            val reply = NotificationCompat.Action.Builder(R.drawable.ic_notification, getString(R.string.reply_message),
                                 PendingIntent.getBroadcast(this@RoomService, 40, target, flags))
-                                .addRemoteInput(RemoteInput.Builder("reply").setLabel("Message").build())
+                                .addRemoteInput(RemoteInput.Builder("reply").setLabel(getString(R.string.message_hint)).build())
                                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
                             manager.notify(CHAT_NOTIFICATION, NotificationCompat.Builder(this@RoomService, CHAT_CHANNEL)
                                 .setSmallIcon(R.drawable.ic_notification)

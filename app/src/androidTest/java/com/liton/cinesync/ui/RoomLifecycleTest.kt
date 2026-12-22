@@ -158,9 +158,14 @@ class RoomLifecycleTest {
                 it.startActivity(Intent(it, MainActivity::class.java).setAction(Intent.ACTION_SEND)
                     .setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Watch this https://example.org/next"))
             }
-            assertTrue(device.wait(Until.hasObject(By.text("Watch this link?")), 10_000))
+            // Wait for onNewIntent and let Compose advance its test clock. A
+            // SystemUI-only wait does not drive recomposition of this Dialog.
+            compose.waitUntil(10_000) { activity.sharedLink == "https://example.org/next" }
+            compose.onNodeWithText(context.getString(R.string.watch_link)).assertIsDisplayed()
+            compose.onNodeWithText("https://example.org/next").assertIsDisplayed()
+            capture("share-into-room")
             assertEquals("https://example.com/lifecycle-fixture", session.engine.state.value.contentUrl)
-            device.findObject(By.text("Cancel")).click()
+            compose.onNodeWithText(context.getString(R.string.cancel_action)).performClick()
             compose.waitUntil(5_000) { activity.sharedLink == null }
             assertEquals("LIFECY", session.engine.state.value.roomCode)
             Log.i("CineSyncLifecycle", "The same room displays the background message; leaving")

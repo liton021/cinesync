@@ -84,6 +84,9 @@ internal class WatchMoments(
     fun connectionChanged() {
         val s = state.value
         if (s.onlineTogether) {
+            // A short radio hand-off can span three ticks. Give the first new
+            // heartbeat a chance to arrive before interpreting silence as loss.
+            if (offlineJob != null && lastLife != null) lastLife = now()
             watchingTogether = true
             offlineJob?.cancel(); offlineJob = null
         } else if (watchingTogether && offlineJob == null) {
@@ -118,7 +121,7 @@ internal class WatchMoments(
             return
         }
         val s = state.value
-        if (handledEnd || s.manualResume || s.roomRole != RoomRole.Host || !s.isConnected || !s.networkAvailable) return
+        if (handledEnd || s.manualResume || offlineJob != null || s.roomRole != RoomRole.Host || !s.isConnected || !s.networkAvailable) return
         handledEnd = true
         val item = nextQueueItemAfter(s.queue, s.contentUrl) ?: return
         val id = SyncMessage.newId("next")

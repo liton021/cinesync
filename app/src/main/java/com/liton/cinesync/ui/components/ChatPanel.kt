@@ -28,6 +28,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import com.liton.cinesync.R
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
@@ -114,33 +116,36 @@ fun ChatPanel(
 
     BoxWithConstraints(modifier.fillMaxWidth().clip(shape).background(InkRaised.copy(alpha = opacity))) {
         val short = maxHeight < 190.dp
+        val compact = maxWidth < 300.dp && onLive != null && onClose != null
         if (ambient != null) Box(Modifier.fillMaxWidth().height(86.dp).background(
             androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ambient.copy(alpha = .65f), androidx.compose.ui.graphics.Color.Transparent))))
         Column(Modifier.fillMaxSize()) {
             if (!short) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 18.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Forum, null, Modifier.size(20.dp), tint = Violet)
-                    Spacer(Modifier.width(9.dp))
+                    if (!compact) {
+                        Icon(Icons.Outlined.Forum, null, Modifier.size(20.dp), tint = Violet)
+                        Spacer(Modifier.width(9.dp))
+                    }
                     Column(Modifier.weight(1f)) {
-                        Text("Room chat", style = CineType.Label, color = TextPrimary)
+                        Text("Room chat", style = CineType.Label, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (partnerTyping) Text("${partnerName ?: "Partner"} is typing…", style = CineType.Caption,
                             color = Mint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (onLive != null) {
                         Box {
                             IconButton(enabled = partnerPresent, onClick = { live = true }) {
-                                Icon(Icons.Rounded.AddReaction, "Live reactions", tint = if (partnerPresent) Lilac else TextDisabled)
+                                Icon(Icons.Rounded.AddReaction, stringResource(R.string.live_reactions), tint = if (partnerPresent) Lilac else TextDisabled)
                             }
                             DropdownMenu(expanded = live, onDismissRequest = { live = false }) {
                                 Row { LIVE_REACTIONS.forEach { emoji ->
-                                    IconButton(onClick = { onLive(emoji, false); live = false },
+                                    IconButton(onClick = { onLive(emoji, compact && emoji == "❤️"); live = false },
                                         modifier = Modifier.semantics { contentDescription = "Float $emoji" }) { Text(emoji, style = CineType.H2) }
                                 } }
                             }
                         }
-                        IconButton(enabled = partnerPresent, onClick = { onLive("❤️", true) }) {
-                            Icon(Icons.Rounded.Favorite, "Send a heart", tint = if (partnerPresent) Coral else TextDisabled)
+                        if (!compact) IconButton(enabled = partnerPresent, onClick = { onLive("❤️", true) }) {
+                            Icon(Icons.Rounded.Favorite, stringResource(R.string.send_heart), tint = if (partnerPresent) Coral else TextDisabled)
                         }
                     }
                     if (onClose != null) IconButton(onClick = onClose) {
@@ -184,7 +189,7 @@ fun ChatPanel(
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(3.dp).height(42.dp).background(Violet))
                     Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp)) {
-                        Text("Replying to ${quoted.name}", style = CineType.Caption, color = Violet, maxLines = 1)
+                        Text(stringResource(R.string.replying_to, quoted.name), style = CineType.Caption, color = Violet, maxLines = 1)
                         Text(quoted.text, style = CineType.Caption, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = { reply = null }) { Icon(Icons.Rounded.Close, "Cancel reply", tint = TextSecondary) }
@@ -197,7 +202,7 @@ fun ChatPanel(
         }
     }
     selected?.let { message ->
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text("Message") },
+        AlertDialog(onDismissRequest = { selected = null }, title = { Text(stringResource(R.string.message_hint)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(message.text, maxLines = 3, overflow = TextOverflow.Ellipsis, style = CineType.Body)
@@ -214,24 +219,24 @@ fun ChatPanel(
                     }
                     if (onEdit != null && message.mine && message.sticker == null &&
                         message.delivery !in setOf(ChatDelivery.FAILED, ChatDelivery.SENDING)) {
-                        TextButton(onClick = { editing = message; selected = null }) { Text("Edit message") }
+                        TextButton(onClick = { editing = message; selected = null }) { Text(stringResource(R.string.edit_message)) }
                     }
                 }
             },
             confirmButton = { TextButton(onClick = {
                 quote(message)
                 selected = null
-            }) { Text("Reply") } },
+            }) { Text(stringResource(R.string.reply_message)) } },
             dismissButton = { TextButton(onClick = { selected = null }) { Text("Close") } })
     }
     editing?.let { line ->
         var value by remember(line.id) { mutableStateOf(line.text) }
         var busy by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
-        AlertDialog(onDismissRequest = { if (!busy) editing = null }, title = { Text("Edit message") }, text = {
+        AlertDialog(onDismissRequest = { if (!busy) editing = null }, title = { Text(stringResource(R.string.edit_message)) }, text = {
             Column {
                 OutlinedTextField(value, { value = it.take(CHAT_TEXT_LIMIT); failed = false }, maxLines = 5, enabled = !busy)
-                if (failed) Text("Could not save. Check the connection and retry.", color = Coral)
+                if (failed) Text(stringResource(R.string.edit_failed), color = Coral)
             }
         }, confirmButton = { TextButton(enabled = !busy && value.isNotBlank(), onClick = {
             busy = true
@@ -239,15 +244,16 @@ fun ChatPanel(
                 if (onEdit?.invoke(line.id, value) == true) editing = null else failed = true
                 busy = false
             }
-        }) { Text(if (busy) "Saving…" else "Save edit") } },
-            dismissButton = { TextButton(onClick = { editing = null }, enabled = !busy) { Text("Cancel") } })
+        }) { Text(stringResource(if (busy) R.string.saving_edit else R.string.save_edit)) } },
+            dismissButton = { TextButton(onClick = { editing = null }, enabled = !busy) { Text(stringResource(R.string.cancel_action)) } })
     }
-    if (stickers) FormSheet("Movie stickers", { stickers = false }) {
-        Text("For a GIF, paste a direct Tenor or GIPHY link in chat.", color = TextSecondary, style = CineType.Caption)
+    if (stickers) FormSheet(stringResource(R.string.movie_stickers), { stickers = false }) {
+        Text(stringResource(R.string.gif_hint), color = TextSecondary, style = CineType.Caption)
         CHAT_STICKERS.keys.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 row.forEach { key ->
-                    TextButton(onClick = { onSticker?.invoke(key, reply); reply = null; stickers = false }) { Sticker(key) }
+                    TextButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp),
+                        onClick = { onSticker?.invoke(key, reply); reply = null; stickers = false }) { Sticker(key) }
                 }
             }
         }
@@ -275,7 +281,7 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, onSend: (St
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (short) 6.dp else 12.dp),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            if (stickers != null) IconButton(onClick = stickers) { Icon(Icons.Rounded.EmojiEmotions, "Stickers", tint = Lilac) }
+            if (stickers != null) IconButton(onClick = stickers) { Icon(Icons.Rounded.EmojiEmotions, stringResource(R.string.stickers), tint = Lilac) }
             BasicTextField(value = draft, onValueChange = { onDraftChange(it.take(CHAT_TEXT_LIMIT)) },
                 modifier = Modifier.weight(1f).focusRequester(focus).background(InkCard, RoundedCornerShape(24.dp)),
                 maxLines = if (expanded) 8 else if (short) 2 else 4,
@@ -286,7 +292,7 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, onSend: (St
                 decorationBox = { field ->
                     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 17.dp, vertical = 12.dp),
                         contentAlignment = Alignment.CenterStart) {
-                        if (draft.isEmpty()) Text("Message", style = CineType.Body, color = TextSecondary, maxLines = 1)
+                        if (draft.isEmpty()) Text(stringResource(R.string.message_hint), style = CineType.Body, color = TextSecondary, maxLines = 1)
                         field()
                     }
                 })
@@ -338,7 +344,7 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (Str
                     message.gifUrl != null -> SharedGif(message.gifUrl, lowData, ink)
                     else -> Text(message.text, style = CineType.Body, color = ink)
                 }
-                if (message.edited) Text("Edited", style = CineType.Caption, color = ink.copy(alpha = .78f))
+                if (message.edited) Text(stringResource(R.string.edited), style = CineType.Caption, color = ink.copy(alpha = .78f))
             }
         }
         if (message.reactions.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -348,7 +354,7 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (Str
             }
         }
         if (mine) Text(when (message.delivery) {
-            ChatDelivery.SENDING -> "Sending…"
+            ChatDelivery.SENDING -> stringResource(R.string.sending)
             ChatDelivery.SENT -> "Sent ✓"
             ChatDelivery.DELIVERED -> "Delivered ✓✓"
             ChatDelivery.SEEN -> "Seen ✓✓"
@@ -379,7 +385,7 @@ private fun SharedGif(url: String, lowData: Boolean, ink: androidx.compose.ui.gr
     var load by remember(url, lowData) { mutableStateOf(!lowData) }
     var failed by remember(url) { mutableStateOf(false) }
     if (!load || failed) {
-        Text(if (failed) "GIF unavailable · Retry" else "Load GIF", color = ink,
+        Text(stringResource(if (failed) R.string.gif_failed else R.string.load_gif), color = ink,
             modifier = Modifier.clickable { failed = false; load = true }.padding(10.dp))
         return
     }

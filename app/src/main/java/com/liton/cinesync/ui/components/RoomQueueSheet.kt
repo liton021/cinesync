@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.liton.cinesync.R
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,10 +32,10 @@ fun RoomQueueSheet(items: List<QueueItem>, busy: Boolean, connected: Boolean,
     var adding by remember { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<QueueItem?>(null) }
     picked?.takeIf { it in items }?.let { film ->
-        AlertDialog(onDismissRequest = { picked = null }, title = { Text("Tonight’s pick") },
+        AlertDialog(onDismissRequest = { picked = null }, title = { Text(stringResource(R.string.random_title)) },
             text = { Text(film.title.ifBlank { film.url }) },
-            confirmButton = { TextButton(enabled = connected && !busy, onClick = { picked = null; onPlay(film.id) }) { Text("Watch together") } },
-            dismissButton = { TextButton(onClick = { picked = null }) { Text("Cancel") } })
+            confirmButton = { TextButton(enabled = connected && !busy, onClick = { picked = null; onPlay(film.id) }) { Text(stringResource(R.string.watch_together)) } },
+            dismissButton = { TextButton(onClick = { picked = null }) { Text(stringResource(R.string.cancel_action)) } })
     }
     LaunchedEffect(items) {
         if (adding != null && items.any { it.url == adding }) { url = ""; title = ""; adding = null }
@@ -56,10 +58,10 @@ fun RoomQueueSheet(items: List<QueueItem>, busy: Boolean, connected: Boolean,
             OutlinedTextField(value = title, onValueChange = { title = it.take(120) }, label = { Text("Title (optional)") },
                 singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(enabled = items.isNotEmpty() && !busy, onClick = { picked = randomQueueItem(items) }) { Text("Pick at random") }
+                TextButton(enabled = items.isNotEmpty() && !busy, onClick = { picked = randomQueueItem(items) }) { Text(stringResource(R.string.pick_random)) }
                 TextButton(onClick = { adding = url.trim(); onAdd(url, title) }, enabled = connected && !busy &&
                     items.size < QUEUE_LIMIT && validVideoUrl(url.trim())) {
-                    Text(if (busy) "Updating…" else "Add to queue")
+                    Text(if (busy) "Updating…" else stringResource(R.string.add_queue))
                 }
             }
             if (!connected) Text("Reconnect to change the queue.", style = CineType.Caption, color = Amber)
