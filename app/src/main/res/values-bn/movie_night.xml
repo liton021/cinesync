@@ -86,5 +86,10 @@
     <string name="load_gif">GIF দেখুন</string>
     <string name="reply_message">উত্তর দিন</string>
     <string name="message_hint">মেসেজ</string>
+    <string name="message_sent">পাঠানো হয়েছে</string>
+    <string name="message_delivered">সঙ্গীর ফোনে পৌঁছেছে</string>
+    <string name="message_seen">দেখেছেন</string>
+    <string name="message_failed">পাঠানো যায়নি</string>
+    <string name="retry_message">আবার পাঠান</string>
     <string name="replying_to">%1$s-কে উত্তর দিচ্ছেন</string>
 </resources>

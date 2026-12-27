@@ -15,6 +15,10 @@ val Coral = Color(0xFFFF989F)
 val Amber = Color(0xFFFFCD99)
 val Mint = Color(0xFF6AE7BB)
 
+// Darker accents keep small status marks readable on the light violet chat bubble.
+val ReceiptGreen = Color(0xFF006332)
+val ReceiptRed = Color(0xFF8A1634)
+
 val TextPrimary = Color(0xFFF8F7FF)
 val TextSecondary = Color(0xFFB1B0C5)
 val TextDisabled = Color(0xFF9190A6)

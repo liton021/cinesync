@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.*
 import com.liton.cinesync.data.ChatWidth
@@ -57,7 +58,8 @@ class RoomExperienceTest {
                     onSendReply = { text, quoted -> response = text to quoted }, onReact = { id, emoji -> reaction = id to emoji })
             }
         }
-        compose.onNodeWithText("Seen ✓✓").assertIsDisplayed()
+        compose.onNodeWithText("Already seen").assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Seen"))
         compose.onNodeWithText("Sam is typing…").assertIsDisplayed()
         compose.runOnIdle { assertTrue("An offscreen message must not be marked seen", "sam:0" !in seen) }
         compose.onNodeWithText("Message 30").performTouchInput { longClick() }

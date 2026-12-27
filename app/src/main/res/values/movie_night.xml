@@ -86,5 +86,10 @@
     <string name="load_gif">Load GIF</string>
     <string name="reply_message">Reply</string>
     <string name="message_hint">Message</string>
+    <string name="message_sent">Sent</string>
+    <string name="message_delivered">Delivered</string>
+    <string name="message_seen">Seen</string>
+    <string name="message_failed">Failed to send</string>
+    <string name="retry_message">Retry sending</string>
     <string name="replying_to">Replying to %1$s</string>
 </resources>

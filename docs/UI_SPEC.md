@@ -81,8 +81,10 @@ its 16∶9 ratio when the keyboard leaves little vertical space. Very short
 viewports use a compact playback row inside the video.
 Long-press a message to Reply or choose a reaction. Quotes retain the original
 text and author. Each person can add one reaction and tap it again to remove it.
-Delivered means the partner device has saved a message; Seen means it was
-visible in an active chat. Hidden chat, PiP and background windows never send
+Outgoing bubbles show a small clock while sending, one tick when sent, two
+ticks when the partner device has saved the message, and two green ticks when
+it was visible in the partner’s active chat. Tap a bubble with a red error
+icon to retry. Hidden chat, PiP and background windows never send
 Seen receipts. Typing is temporary and expires after five seconds without a
 fresh signal. Older-message reading keeps its position; a new-message button
 returns to the bottom. Narrow, Normal and Wide landscape chat widths are saved

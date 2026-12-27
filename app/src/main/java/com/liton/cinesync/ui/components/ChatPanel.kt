@@ -28,18 +28,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import com.liton.cinesync.R
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.liton.cinesync.sync.*
 import com.liton.cinesync.ui.theme.*
@@ -77,7 +82,7 @@ fun ChatPanel(
     onLive: ((String, Boolean) -> Unit)? = null,
     opacity: Float = 1f,
     lowData: Boolean = false,
-    ambient: androidx.compose.ui.graphics.Color? = null,
+    ambient: Color? = null,
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -118,7 +123,7 @@ fun ChatPanel(
         val short = maxHeight < 190.dp
         val compact = maxWidth < 300.dp && onLive != null && onClose != null
         if (ambient != null) Box(Modifier.fillMaxWidth().height(86.dp).background(
-            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ambient.copy(alpha = .65f), androidx.compose.ui.graphics.Color.Transparent))))
+            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ambient.copy(alpha = .65f), Color.Transparent))))
         Column(Modifier.fillMaxSize()) {
             if (!short) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 18.dp, end = 6.dp),
@@ -309,6 +314,7 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, onSend: (St
 private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (String) -> Unit,
     onActions: () -> Unit, onReact: (String, String) -> Unit, onReply: () -> Unit, lowData: Boolean, onQuote: (String) -> Unit) {
     val mine = message.mine
+    val failed = mine && message.delivery == ChatDelivery.FAILED
     var drag by remember(message.id) { mutableFloatStateOf(0f) }
     val threshold = with(LocalDensity.current) { 48.dp.toPx() }
     val reply by rememberUpdatedState(onReply)
@@ -318,7 +324,7 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (Str
             Modifier.padding(start = 6.dp, top = 5.dp, bottom = 4.dp), style = CineType.Caption, color = Violet,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Surface(color = if (mine) Violet else InkCard,
-            modifier = Modifier.offset { androidx.compose.ui.unit.IntOffset(drag.roundToInt(), 0) }
+            modifier = Modifier.offset { IntOffset(drag.roundToInt(), 0) }
                 .pointerInput(message.id, threshold) {
                     detectHorizontalDragGestures(onDragCancel = { drag = 0f }, onDragEnd = {
                         if (abs(drag) >= threshold) reply()
@@ -327,9 +333,11 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (Str
                         change.consume()
                         drag = (drag + dx).coerceIn(-threshold * 1.4f, threshold * 1.4f)
                     }
-                }.combinedClickable(onClick = {}, onLongClickLabel = "Reply or react", onLongClick = onActions),
+                }.combinedClickable(onClick = { if (failed) onRetry(message.id) },
+                    onClickLabel = if (failed) stringResource(R.string.retry_message) else null,
+                    onLongClickLabel = "Reply or react", onLongClick = onActions),
             shape = RoundedCornerShape(18.dp, 18.dp, if (mine) 5.dp else 18.dp, if (mine) 18.dp else 5.dp)) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+            Column(Modifier.padding(start = 14.dp, end = if (mine) 10.dp else 14.dp, top = 9.dp, bottom = 9.dp)) {
                 message.reply?.let { quoted ->
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                         .background(Ink.copy(alpha = if (mine) .12f else .4f)).clickable { onQuote(quoted.id) }.padding(8.dp)) {
@@ -340,11 +348,7 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (Str
                     Spacer(Modifier.height(5.dp))
                 }
                 val ink = if (mine) Ink else TextPrimary
-                when {
-                    message.sticker != null -> Sticker(message.sticker, ink)
-                    message.gifUrl != null -> SharedGif(message.gifUrl, lowData, ink)
-                    else -> Text(message.text, style = CineType.Body, color = ink)
-                }
+                MessageBody(message, lowData, ink)
                 if (message.edited) Text(stringResource(R.string.edited), style = CineType.Caption, color = ink.copy(alpha = .78f))
             }
         }
@@ -354,25 +358,53 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (Str
                     label = { Text("$emoji $count") })
             }
         }
-        if (mine) Text(when (message.delivery) {
-            ChatDelivery.SENDING -> stringResource(R.string.sending)
-            ChatDelivery.SENT -> "Sent ✓"
-            ChatDelivery.DELIVERED -> "Delivered ✓✓"
-            ChatDelivery.SEEN -> "Seen ✓✓"
-            ChatDelivery.FAILED -> "Failed · Tap to retry"
-        }, modifier = Modifier.padding(top = 3.dp, bottom = 3.dp)
-            .clickable(enabled = message.delivery == ChatDelivery.FAILED) { onRetry(message.id) }
-            .padding(horizontal = 6.dp, vertical = 3.dp), style = CineType.Caption,
-            color = when (message.delivery) {
-                ChatDelivery.SEEN, ChatDelivery.DELIVERED -> Mint
-                ChatDelivery.FAILED -> Coral
-                else -> TextSecondary
-            })
     }
 }
 
 @Composable
-private fun Sticker(key: String, ink: androidx.compose.ui.graphics.Color = Lilac) {
+private fun MessageBody(message: ChatMessage, lowData: Boolean, ink: Color) {
+    val direction = LocalLayoutDirection.current
+    var trailingSpace by remember(message.text) { mutableIntStateOf(0) }
+    // Reserve the same space for every status so an acknowledgement can't reflow the text.
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.weight(1f, fill = false)) {
+            when {
+                message.sticker != null -> Sticker(message.sticker, ink)
+                message.gifUrl != null -> SharedGif(message.gifUrl, lowData, ink)
+                else -> Text(message.text, style = CineType.Body, color = ink,
+                    onTextLayout = if (!message.mine) null else ({ layout ->
+                        // Follow the last word even when an earlier line is much wider.
+                        val last = layout.lineCount - 1
+                        val gap = if (direction == LayoutDirection.Ltr) layout.size.width - layout.getLineRight(last)
+                            else layout.getLineLeft(last)
+                        trailingSpace = gap.roundToInt().coerceAtLeast(0)
+                    }))
+            }
+        }
+        if (message.mine) DeliveryMark(message.delivery, Modifier.offset { IntOffset(-trailingSpace, 0) })
+    }
+}
+
+@Composable
+private fun DeliveryMark(delivery: ChatDelivery, modifier: Modifier) {
+    val (icon, label) = when (delivery) {
+        ChatDelivery.SENDING -> Icons.Rounded.Schedule to R.string.sending
+        ChatDelivery.SENT -> Icons.Rounded.Done to R.string.message_sent
+        ChatDelivery.DELIVERED -> Icons.Rounded.DoneAll to R.string.message_delivered
+        ChatDelivery.SEEN -> Icons.Rounded.DoneAll to R.string.message_seen
+        ChatDelivery.FAILED -> Icons.Rounded.Error to R.string.message_failed
+    }
+    val status = stringResource(label)
+    Icon(icon, contentDescription = null, modifier = modifier.size(19.dp).semantics { stateDescription = status },
+        tint = when (delivery) {
+            ChatDelivery.SEEN -> ReceiptGreen
+            ChatDelivery.FAILED -> ReceiptRed
+            else -> Ink.copy(alpha = .62f)
+        })
+}
+
+@Composable
+private fun Sticker(key: String, ink: Color = Lilac) {
     val label = CHAT_STICKERS[key] ?: return
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         MovieSticker(key)
@@ -381,7 +413,7 @@ private fun Sticker(key: String, ink: androidx.compose.ui.graphics.Color = Lilac
 }
 
 @Composable
-private fun SharedGif(url: String, lowData: Boolean, ink: androidx.compose.ui.graphics.Color) {
+private fun SharedGif(url: String, lowData: Boolean, ink: Color) {
     val context = LocalContext.current.applicationContext
     var load by remember(url, lowData) { mutableStateOf(!lowData) }
     var failed by remember(url) { mutableStateOf(false) }

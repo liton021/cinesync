@@ -170,7 +170,7 @@ class PhoneLayoutTest {
                     playerState = PlayerState(positionMs = position, durationMs = 6_085_000, paused = true, hooked = true),
                     statusMessage = null, chatMessages = listOf(
                         ChatMessage("sam:1", "Ready for movie night?", false, "Sam"),
-                        ChatMessage("me:1", "Got the popcorn 🍿", true, "Nadia", ChatDelivery.DELIVERED),
+                        ChatMessage("me:1", "Got the popcorn 🍿", true, "Nadia", ChatDelivery.SEEN),
                         ChatMessage("sam:2", "I love the music in this scene", false, "Sam"),
                         ChatMessage("me:2", "Me too!", true, "Nadia", ChatDelivery.DELIVERED),
                         ChatMessage("sam:3", "Shall we start?", false, "Sam"),
@@ -371,26 +371,47 @@ class PhoneLayoutTest {
     @Test fun chatShowsDeliveryChangesAndRetriesAFailedBubbleInPlace() {
         var delivery by mutableStateOf(ChatDelivery.SENDING)
         var retried = ""
+        val wrapped = "হেডফোনটা লাগিয়ে নিই।\nএকটু দাঁড়াও।"
+        val latest = "এবার চালাও! 🍿"
         compose.setContent {
             CinesyncTheme {
                 ChatPanel(
-                    messages = listOf(ChatMessage("me:1", "Keep this message", true, delivery = delivery)),
+                    messages = listOf(
+                        ChatMessage("sam:1", "শুরু করব?", false, "Sam"),
+                        ChatMessage("me:1", wrapped, true, delivery = ChatDelivery.SEEN),
+                        ChatMessage("sam:2", "ঠিক আছে", false, "Sam"),
+                        ChatMessage("me:2", "Ready!", true, delivery = ChatDelivery.DELIVERED),
+                        ChatMessage("me:3", latest, true, delivery = delivery),
+                    ),
                     draft = "", onDraftChange = {}, onSend = {},
                     onRetry = { retried = it; delivery = ChatDelivery.SENDING },
                 )
             }
         }
-        compose.onNodeWithText("Sending…").assertIsDisplayed()
-        compose.runOnIdle { delivery = ChatDelivery.SENT }
-        compose.onNodeWithText("Sent ✓").assertIsDisplayed()
-        compose.runOnIdle { delivery = ChatDelivery.DELIVERED }
-        compose.onNodeWithText("Delivered ✓✓").assertIsDisplayed()
+        fun status(label: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label)
+        val bubble = compose.onNodeWithText(latest)
+        bubble.assertIsDisplayed().assert(status("Sending…"))
+        val initial = bubble.getUnclippedBoundsInRoot()
         compose.runOnIdle { delivery = ChatDelivery.FAILED }
-        compose.onNodeWithText("Failed · Tap to retry").performClick()
-        compose.runOnIdle { assertEquals("me:1", retried) }
-        compose.onNodeWithText("Keep this message").assertIsDisplayed()
-        compose.onNodeWithText("Sending…").assertIsDisplayed()
+        bubble.assert(status("Failed to send")).performClick()
+        compose.runOnIdle { assertEquals("me:3", retried) }
+        bubble.assert(status("Sending…"))
+        compose.runOnIdle { delivery = ChatDelivery.SENT }
+        bubble.assert(status("Sent"))
+        val text = compose.onNodeWithText(latest, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val tick = compose.onNode(status("Sent"), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        check(tick.left >= text.right && tick.top < text.bottom && tick.right <= initial.right)
+        val lines = compose.onNodeWithText(wrapped, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val seen = compose.onNode(status("Seen"), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        check(seen.left < lines.right && seen.top > lines.top && seen.top < lines.bottom) {
+            "Seen ticks should follow the shorter final line: $seen vs $lines"
+        }
         capture("chat-delivery")
+        compose.runOnIdle { delivery = ChatDelivery.DELIVERED }
+        bubble.assert(status("Delivered"))
+        compose.runOnIdle { delivery = ChatDelivery.SEEN }
+        bubble.assert(status("Seen"))
+        assertEquals(initial, bubble.getUnclippedBoundsInRoot())
     }
 
     private class Relay : RoomTransport by LocalRoomTransport() {
