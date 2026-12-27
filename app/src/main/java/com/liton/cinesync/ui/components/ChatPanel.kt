@@ -166,12 +166,11 @@ fun ChatPanel(
                         style = CineType.Caption, color = TextSecondary, textAlign = TextAlign.Center)
                 } else {
                     LazyColumn(state = list, reverseLayout = true, modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.Bottom)) {
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
                         itemsIndexed(messages.asReversed(), key = { _, message -> message.id }) { index, message ->
-                            val previous = messages.getOrNull(messages.lastIndex - index - 1)
-                            val newGroup = previous?.id?.substringBefore(':') != message.id.substringBefore(':')
-                            MessageBubble(message, newGroup, onRetry, { selected = message }, onReact, { quote(message) }, lowData) { id ->
+                            val position = messages.lastIndex - index
+                            MessageBubble(message, messages.getOrNull(position - 1), messages.getOrNull(position + 1),
+                                onRetry, { selected = message }, onReact, { quote(message) }, lowData) { id ->
                                 val original = messages.indexOfFirst { it.id == id }
                                 if (original >= 0) scope.launch { list.animateScrollToItem(messages.lastIndex - original) }
                             }
@@ -309,16 +308,25 @@ private fun Composer(draft: String, onDraftChange: (String) -> Unit, onSend: (St
     }
 }
 
+private fun ChatMessage.sameSenderAs(other: ChatMessage?): Boolean =
+    other != null && mine == other.mine && id.substringBefore(':') == other.id.substringBefore(':')
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (String) -> Unit,
-    onActions: () -> Unit, onReact: (String, String) -> Unit, onReply: () -> Unit, lowData: Boolean, onQuote: (String) -> Unit) {
+private fun MessageBubble(message: ChatMessage, previous: ChatMessage?, next: ChatMessage?,
+    onRetry: (String) -> Unit, onActions: () -> Unit, onReact: (String, String) -> Unit,
+    onReply: () -> Unit, lowData: Boolean, onQuote: (String) -> Unit) {
     val mine = message.mine
+    val newGroup = !message.sameSenderAs(previous)
+    // Join only the sender-facing edge. A reaction row breaks the join, not the sender group.
+    val topCorner = if (!newGroup && previous?.reactions.isNullOrEmpty()) 0.dp else 18.dp
+    val bottomCorner = if (message.sameSenderAs(next) && message.reactions.isEmpty()) 0.dp else 5.dp
     val failed = mine && message.delivery == ChatDelivery.FAILED
     var drag by remember(message.id) { mutableFloatStateOf(0f) }
     val threshold = with(LocalDensity.current) { 48.dp.toPx() }
     val reply by rememberUpdatedState(onReply)
-    Column(Modifier.fillMaxWidth().padding(start = if (mine) 40.dp else 0.dp, end = if (mine) 0.dp else 40.dp),
+    Column(Modifier.fillMaxWidth().padding(start = if (mine) 40.dp else 0.dp, end = if (mine) 0.dp else 40.dp,
+        top = if (newGroup && previous != null) 5.dp else 0.dp),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
         if (!mine && newGroup && message.senderName != null) Text(message.senderName,
             Modifier.padding(start = 6.dp, top = 5.dp, bottom = 4.dp), style = CineType.Caption, color = Violet,
@@ -336,7 +344,8 @@ private fun MessageBubble(message: ChatMessage, newGroup: Boolean, onRetry: (Str
                 }.combinedClickable(onClick = { if (failed) onRetry(message.id) },
                     onClickLabel = if (failed) stringResource(R.string.retry_message) else null,
                     onLongClickLabel = "Reply or react", onLongClick = onActions),
-            shape = RoundedCornerShape(18.dp, 18.dp, if (mine) 5.dp else 18.dp, if (mine) 18.dp else 5.dp)) {
+            shape = if (mine) RoundedCornerShape(18.dp, topCorner, bottomCorner, 18.dp)
+                else RoundedCornerShape(topCorner, 18.dp, 18.dp, bottomCorner)) {
             Column(Modifier.padding(start = 14.dp, end = if (mine) 10.dp else 14.dp, top = 9.dp, bottom = 9.dp)) {
                 message.reply?.let { quoted ->
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))

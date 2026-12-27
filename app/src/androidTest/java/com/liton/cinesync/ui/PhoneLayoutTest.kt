@@ -392,6 +392,11 @@ class PhoneLayoutTest {
         val bubble = compose.onNodeWithText(latest)
         bubble.assertIsDisplayed().assert(status("Sending…"))
         val initial = bubble.getUnclippedBoundsInRoot()
+        val ready = compose.onNodeWithText("Ready!").getUnclippedBoundsInRoot()
+        assertEquals("Consecutive outgoing bubbles should touch", ready.bottom, initial.top)
+        check(compose.onNodeWithText("ঠিক আছে").getUnclippedBoundsInRoot().bottom < ready.top) {
+            "A change of sender should still separate the groups"
+        }
         compose.runOnIdle { delivery = ChatDelivery.FAILED }
         bubble.assert(status("Failed to send")).performClick()
         compose.runOnIdle { assertEquals("me:3", retried) }

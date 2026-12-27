@@ -60,6 +60,9 @@ class RoomExperienceTest {
         }
         compose.onNodeWithText("Already seen").assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Seen"))
+        assertEquals("Consecutive incoming bubbles should touch",
+            compose.onNodeWithText("Message 29").getUnclippedBoundsInRoot().bottom,
+            compose.onNodeWithText("Message 30").getUnclippedBoundsInRoot().top)
         compose.onNodeWithText("Sam is typing…").assertIsDisplayed()
         compose.runOnIdle { assertTrue("An offscreen message must not be marked seen", "sam:0" !in seen) }
         compose.onNodeWithText("Message 30").performTouchInput { longClick() }

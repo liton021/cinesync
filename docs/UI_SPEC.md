@@ -69,7 +69,9 @@ chat at the latest messages clears it. Your own messages and the initial
 history do not count. New replies recovered on reconnect count once.
 
 Messages from this installation appear on the right. Incoming messages
-appear on the left with the sender’s name when available. Up to 200 messages
+appear on the left with the sender’s name above each group when available.
+Consecutive bubbles from the same sender touch along the sender’s edge.
+A small gap separates different senders. Up to 200 messages
 return on rejoin. Messages sent before v0.4.3 may appear on the left because
 older clients did not persist a sender ID.
 
