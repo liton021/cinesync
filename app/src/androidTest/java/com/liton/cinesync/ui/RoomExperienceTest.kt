@@ -130,7 +130,12 @@ class RoomExperienceTest {
         capture("movie-stickers")
         compose.onNodeWithText("Movie time!").performClick()
         compose.runOnIdle { assertEquals("popcorn", sticker) }
+        // Let the modal's dismissal finish before sending a drag to the bubble
+        // behind it. The modal scrim otherwise consumes the first gesture.
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
         compose.onNodeWithText("How about tonight?").performTouchInput { swipeRight() }
+        compose.waitUntil(3_000) { compose.onNodeWithText("Replying to Sam").isDisplayed() }
         compose.onNodeWithText("Replying to Sam").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).assertTextContains("Keep my draft")
         capture("chat-swipe-reply")

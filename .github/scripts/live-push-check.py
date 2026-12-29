@@ -79,8 +79,13 @@ def main():
         register = {**payload, "token": "cinesync-nondelivery-check_" + secrets.token_urlsafe(80), "invites": True}
         status, _ = request(BASE + "/v1/register", register)
         check(status == 401, "Unauthenticated registration rejected")
-        status, _ = request(BASE + "/v1/register", register, outsider["idToken"])
-        check(status == 403, "Non-member registration rejected")
+        status, result = request(BASE + "/v1/register", register, outsider["idToken"])
+        if status != 403:
+            codes = {"ERR_JWT_EXPIRED", "ERR_JWT_CLAIM_VALIDATION_FAILED", "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+                     "ERR_JWKS_NO_MATCHING_KEY", "ERR_JWKS_TIMEOUT", "ERR_JOSE_NOT_SUPPORTED", "verification_unavailable"}
+            reason = result.get("reason")
+            raise CheckFailed(f"Non-member check HTTP {status}; " + (reason if reason in codes else "unexpected_response"))
+        check(True, "Non-member registration rejected")
         for user in (owner, guest):
             status, response = request(BASE + "/v1/register", register, user["idToken"])
             check(status == 200 and response == {"ok": True}, "Private member registration")

@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Intent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkManager
 import com.liton.cinesync.MainActivity
 import com.liton.cinesync.RoomSession
 import com.liton.cinesync.data.SettingsRepository
@@ -14,6 +15,11 @@ import java.util.UUID
 
 /** No Firebase/network calls: exercise the exact receiver and Android notification path. */
 class PushNotificationTest {
+    private fun awaitNotice(manager: NotificationManager, id: Int, present: Boolean) = runBlocking {
+        kotlinx.coroutines.withTimeout(5_000) {
+            while (manager.activeNotifications.any { it.id == id } != present) kotlinx.coroutines.delay(50)
+        }
+    }
     @Test fun coldMessageDedupOptOutAndUnpairedInvitesAreHandledLocally() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -25,12 +31,15 @@ class PushNotificationTest {
             "event" to "chat:partner:$id", "sender" to "partner", "name" to "Push partner", "body" to "Cold push message", "at" to "${System.currentTimeMillis()}")
         try {
             instrumentation.runOnMainSync { RoomSession.current?.leave() }
+            WorkManager.getInstance(context).cancelUniqueWork("push-registration").result.get()
             PushState.configure(context, true, setOf(room), room)
             manager.cancel(201)
             PushNotifications.receive(context, data)
+            awaitNotice(manager, 201, true)
             assertTrue(manager.activeNotifications.any { it.id == 201 })
             assertNull("Receiving push must not create a room", RoomSession.current?.engine?.state?.value?.roomCode)
             manager.cancel(201)
+            awaitNotice(manager, 201, false)
             PushNotifications.receive(context, data)
             assertFalse("A delayed copy must not repost", manager.activeNotifications.any { it.id == 201 })
             PushState.configure(context, false, setOf(room), room)
@@ -42,6 +51,7 @@ class PushNotificationTest {
             assertFalse(manager.activeNotifications.any { it.id == 202 })
             PushState.configure(context, true, setOf(room), room)
             PushNotifications.receive(context, invite)
+            awaitNotice(manager, 202, true)
             assertTrue(manager.activeNotifications.any { it.id == 202 })
             assertFalse(PushState.claim(context, room, "invite:$id"))
         } finally {

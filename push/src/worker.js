@@ -51,7 +51,11 @@ export function handler(deps = { identity, readRoom }) {
     const bearer = request.headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9._-]{100,4096})$/)?.[1];
     if (!bearer) return json({ error: 'unauthorized' }, 401);
     let uid;
-    try { uid = await deps.identity(bearer, env); } catch { return json({ error: 'unauthorized' }, 401); }
+    try { uid = await deps.identity(bearer, env); } catch (error) {
+      const codes = new Set(['ERR_JWT_EXPIRED', 'ERR_JWT_CLAIM_VALIDATION_FAILED',
+        'ERR_JWS_SIGNATURE_VERIFICATION_FAILED', 'ERR_JWKS_NO_MATCHING_KEY', 'ERR_JWKS_TIMEOUT', 'ERR_JOSE_NOT_SUPPORTED']);
+      return json({ error: 'unauthorized', reason: codes.has(error.code) ? error.code : 'verification_unavailable' }, 401);
+    }
     let body;
     try {
       const reader = request.body?.getReader();
