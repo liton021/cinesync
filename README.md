@@ -44,8 +44,10 @@ Built for exactly two people at a distance — not a social platform.
   received it. Typing indicators expire automatically.
 - Reading older chat keeps your place. A new-message button returns to the
   latest replies. The composer expands for long messages, up to 2,000 characters.
-- Background messages use Android notifications while a room is open. Leaving
-  the room, dismissing its task or force-stopping the app ends the active session.
+- Live-room messages use Android notifications in the background. The current
+  v0.7.0 Preview also supports [private FCM push](docs/PUSH.md) for recent-room
+  messages and paired Movie night invitations after leaving the room or swiping
+  away the task. Android Force stop still blocks delivery until reopening.
 
 Turn the phone sideways and the room rearranges itself instead of squeezing the
 portrait layout into a short window:
@@ -129,6 +131,8 @@ If that file is absent the app still builds and runs, but cross-device rooms are
 The [v0.7.0 Movie night Preview](docs/MOVIE_NIGHT.md) adds two-phone pairing,
 shared breaks, invitations, local reminders, playback recovery and new player,
 chat and browser controls. Use the same Preview on both phones when testing.
+The latest Preview adds [FCM + Cloudflare Workers push](docs/PUSH.md), without a
+paid Firebase plan. Physical two-phone background-delivery testing is still required.
 
 `v0.6.0` adds richer chat, a shared watch queue, connection status,
 manual resync, background notifications, PiP and verified update downloads.

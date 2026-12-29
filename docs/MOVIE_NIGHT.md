@@ -28,9 +28,12 @@ Stable devices already occupy both places in a room.
   with the six-character code and tap **Pair this phone** on each device. Home
   now offers one-tap access. Unpair removes this device's shortcut and invite
   listener; it does not release a membership slot. After clearing app data or
-  changing phones, create and pair a new room. No account/password or push
-  sender is involved. Invitations appear on the paired Home screen, including
-  when it next connects within an hour. Both phones need to sync a schedule or
+  changing phones, create and pair a new room. No account/password is required.
+  Invitations appear on the paired Home screen, including when it next connects
+  within an hour. The latest push-enabled Preview also sends paired invitations
+  through FCM when the room is closed; see [PUSH.md](PUSH.md) for setup and delivery
+  limits. Unpairing stops those invitations, but recent-room chat can still notify.
+  Both phones need to sync a schedule or
   cancellation before going offline. Reminders use Android local inexact alarms;
   allow notifications on both phones. Android may delay delivery. A 2/5/10 minute
   break pauses both screens and counts down; either person can press Play. The
@@ -62,8 +65,9 @@ inherit room membership rules. Pairing uses existing room membership and a
 local preference. As in v0.6.0, the two-device cap is an app transaction, not a
 new server-enforced membership scheme.
 
-Run `build.yml` with `preview=true`, `phone=true`, `firebase=true`. The live
-probe uses disposable identities and deletes only its own temporary room.
+Run `build.yml` with `preview=true`, `phone=true`, `firebase=true` and, once the
+backend is deployed, `push_delivery=true`. The live probes use disposable rooms
+and sender identities, without modifying users' rooms.
 Check a pair of physical phones on different networks for disconnect timing,
 manual resume, GIF playback, alarms during idle, haptics and site-specific
 quality support. Do not infer these from the emulator's network or screen.

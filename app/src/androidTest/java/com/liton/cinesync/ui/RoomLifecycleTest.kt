@@ -58,6 +58,8 @@ class RoomLifecycleTest {
         val device = UiDevice.getInstance(instrumentation)
         Configurator.getInstance().setWaitForIdleTimeout(500L)
         fun label(text: String) = checkNotNull(device.wait(Until.findObject(By.pkg(context.packageName).text(text)), 10_000)) {
+            capture("lifecycle-missing-label")
+            device.dumpWindowHierarchy(File(context.getExternalFilesDir("screenshots"), "lifecycle-missing-label.xml"))
             "Missing app text: $text"
         }
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -177,6 +179,10 @@ class RoomLifecycleTest {
             assertEquals("https://example.com/lifecycle-fixture", session.engine.state.value.contentUrl)
             label(context.getString(R.string.cancel_action)).click()
             await(5_000) { activity.sharedLink == null }
+            // State changes before the dialog window finishes dismissing. Do
+            // not send the next menu tap through a still-closing modal window.
+            assertTrue(device.wait(Until.gone(By.pkg(context.packageName).text(context.getString(R.string.watch_link))), 5_000))
+            instrumentation.uiAutomation.waitForIdle(500, 5_000)
             assertEquals("LIFECY", session.engine.state.value.roomCode)
             // Verify that the production room menu reaches the movie tools and
             // that a break actually pauses the attached site player.

@@ -101,6 +101,8 @@ The Android emulator checks include:
 2. Notification parser/channel/age checks, opt-out, unpair and persistent dedup.
 3. Firebase SDK room create/join/restore/chat/receipt compatibility.
 4. Real Worker → Google FCM → Android chat and invitation, with **no live room**.
+   The receiver uses the production room identity, persisted recent-room/pairing
+   settings and registration WorkManager job, not a synthetic notification gate.
 5. A second two-phase test: register a disposable room, finish instrumentation,
    kill the app with `am kill` (not Force stop), prove its PID is absent, then
    send from the runner and wait for the resulting Android notification.
