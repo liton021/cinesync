@@ -75,13 +75,13 @@ export function handler(deps = { identity, readRoom }) {
       const stub = env.ROOMS.get(id);
       // Deletion is safe without current membership: it can only remove the
       // authenticated UID's own private registration, even after a room was deleted.
-      if (path === '/v1/unregister') return stub.fetch('https://private/unregister', {
+      if (path === '/v1/unregister') return await stub.fetch('https://private/unregister', {
         method: 'POST', body: JSON.stringify({ uid }),
       });
       const meta = await deps.readRoom(env, body.room, 'meta', bearer);
       const member = membership(meta, uid);
       if (!member) return json({ error: 'not_a_two_phone_member' }, 403);
-      if (path === '/v1/register') return stub.fetch('https://private/register', {
+      if (path === '/v1/register') return await stub.fetch('https://private/register', {
         method: 'POST', body: JSON.stringify({ uid, member, token: body.token, invites: body.invites === true }),
       });
       const row = await deps.readRoom(env, body.room,
@@ -90,7 +90,7 @@ export function handler(deps = { identity, readRoom }) {
       if (!row) return json({ error: 'event_not_ready' }, 409);
       const data = eventData(body, row, member, Date.now());
       if (!data) return json({ error: 'event_not_eligible' }, 422);
-      return stub.fetch('https://private/event', {
+      return await stub.fetch('https://private/event', {
         method: 'POST', body: JSON.stringify({ uid, member, data }),
       });
     } catch { return json({ error: 'temporarily_unavailable' }, 503); }

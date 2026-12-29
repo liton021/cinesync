@@ -17,7 +17,7 @@ phone_logcat_pid=$!
 trap 'kill "$phone_logcat_pid" 2>/dev/null || true' EXIT
 
 run_tests() {
-  timeout 300s adb shell am instrument -w -r -e firebaseSmoke false -e notClass com.liton.cinesync.ui.RoomLifecycleTest com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-results.txt
+  timeout 300s adb shell am instrument -w -r -e firebaseSmoke false -e pushSmoke false -e notClass com.liton.cinesync.ui.RoomLifecycleTest com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-results.txt
   grep -Eq '^OK \([1-9][0-9]* tests?\)' phone-results.txt
 }
 
@@ -33,6 +33,11 @@ run_firebase() {
   grep -Eq '^OK \(1 test\)' phone-firebase-results.txt
 }
 
+run_push() {
+  timeout 240s adb shell am instrument -w -r -e pushSmoke true -e class com.liton.cinesync.push.PushDeliverySmokeTest com.liton.cinesync.debug.test/androidx.test.runner.AndroidJUnitRunner | tee phone-push-results.txt
+  grep -Eq '^OK \(1 test\)' phone-push-results.txt
+}
+
 status=0
 if ! run_tests; then
   if grep -q 'Process crashed' phone-results.txt; then
@@ -45,6 +50,10 @@ if ! run_tests; then
   else
     status=1
   fi
+fi
+
+if [ "${CINESYNC_PUSH_SMOKE:-false}" = "true" ]; then
+  run_push || status=1
 fi
 
 run_lifecycle || status=1

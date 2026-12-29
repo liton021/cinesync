@@ -63,7 +63,7 @@ internal class FirebaseRoomTransport(
     private val clientId: String,
     private val nameProvider: () -> String = { "Movie fan" },
     private val cache: RoomCache = PreferencesRoomCache(context),
-    private val enqueuePush: (String, String) -> Unit = { room, key -> PushWork.event(context.applicationContext, room, "chat", key) },
+    private val enqueuePush: suspend (String, String) -> Unit = { room, key -> PushWork.event(context.applicationContext, room, "chat", key) },
     private val databaseProvider: suspend () -> FirebaseDatabase = { FirebaseBackend.database(context.applicationContext) },
 ) : RoomTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

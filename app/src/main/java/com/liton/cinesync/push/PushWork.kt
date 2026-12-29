@@ -10,32 +10,48 @@ import com.liton.cinesync.data.SettingsRepository
 import com.liton.cinesync.sync.signaling.awaitResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executor
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 internal object PushWork {
+    val registrationLock = Mutex()
     private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
     fun refresh(context: Context) {
         val request = OneTimeWorkRequestBuilder<PushRegistrationWorker>().setConstraints(network)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
-        WorkManager.getInstance(context).enqueueUniqueWork("push-registration", ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        WorkManager.getInstance(context).enqueueUniqueWork("push-registration", ExistingWorkPolicy.REPLACE, request)
     }
     fun periodic(context: Context) {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork("push-refresh", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<PushRegistrationWorker>(1, TimeUnit.DAYS).setConstraints(network)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build())
     }
-    fun event(context: Context, room: String, kind: String, key: String) {
+    suspend fun event(context: Context, room: String, kind: String, key: String) {
         if (!room.matches(Regex("[A-Z0-9]{4,8}")) || !key.matches(Regex("[A-Za-z0-9_-]{1,120}"))) return
-        WorkManager.getInstance(context).enqueueUniqueWork("push:$room:$kind:$key", ExistingWorkPolicy.KEEP,
+        val operation = WorkManager.getInstance(context).enqueueUniqueWork("push:$room:$kind:$key", ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<PushEventWorker>().setConstraints(network)
                 .setInputData(workDataOf("room" to room, "kind" to kind, "key" to key, "at" to System.currentTimeMillis()))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS).build())
+        suspendCancellableCoroutine<Unit> { continuation ->
+            operation.result.addListener({
+                if (continuation.isActive) {
+                    try { operation.result.get(); continuation.resume(Unit) }
+                    catch (_: Exception) { continuation.resumeWithException(IllegalStateException("Push outbox could not be saved")) }
+                }
+            }, Executor { it.run() })
+        }
     }
 }
 
 /** Refresh token, permission and paired-invite registration after upgrades/reboots and token rotation. */
 class PushRegistrationWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = PushWork.registrationLock.withLock { synchronizeRegistration() }
+    private suspend fun synchronizeRegistration(): Result {
         val app = applicationContext
         val settings = SettingsRepository(app)
         val rooms = (settings.roomHistory.first().map { it.code } + listOfNotNull(settings.pairedRoom.first()?.code)).toSet()
@@ -71,6 +87,9 @@ class PushRegistrationWorker(context: Context, params: WorkerParameters) : Corou
                 messaging.isAutoInitEnabled = true
                 val token = messaging.token.awaitResult()
                 for (room in wanted) {
+                    // Persist intent first: if Android cancels this worker just
+                    // after HTTP success, a replacement can still unregister it.
+                    PushState.registered(app, registered + room)
                     val result = api.post("register", PushApi.room(room).put("token", token).put("invites", room == paired))
                     when {
                         result in 200..299 -> { registered = registered + room; PushState.registered(app, registered) }

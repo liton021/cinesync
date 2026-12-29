@@ -22,7 +22,7 @@ data class TogetherState(
 /** No presence or playback subscription is needed to see an invitation on Home. */
 internal class TogetherStore(
     private val client: String,
-    private val enqueueInvite: (String, String) -> Unit = { _, _ -> },
+    private val enqueueInvite: suspend (String, String) -> Unit = { _, _ -> },
     private val database: suspend () -> FirebaseDatabase,
 ) {
     private suspend fun room(code: String): DatabaseReference {
