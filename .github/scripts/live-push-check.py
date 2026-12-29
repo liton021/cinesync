@@ -82,8 +82,9 @@ def main():
         status, result = request(BASE + "/v1/register", register, outsider["idToken"])
         if status != 403:
             codes = {"ERR_JWT_EXPIRED", "ERR_JWT_CLAIM_VALIDATION_FAILED", "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
-                     "ERR_JWKS_NO_MATCHING_KEY", "ERR_JWKS_TIMEOUT", "ERR_JOSE_NOT_SUPPORTED", "verification_unavailable"}
-            reason = result.get("reason")
+                     "ERR_JWKS_NO_MATCHING_KEY", "ERR_JWKS_TIMEOUT", "ERR_JOSE_NOT_SUPPORTED", "verification_unavailable",
+                     "room_namespace", "room_membership", "room_storage", "event_read"}
+            reason = result.get("reason") or result.get("stage")
             raise CheckFailed(f"Non-member check HTTP {status}; " + (reason if reason in codes else "unexpected_response"))
         check(True, "Non-member registration rejected")
         for user in (owner, guest):

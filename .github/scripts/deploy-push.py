@@ -17,7 +17,7 @@ def main():
         return 1
     directory = Path(__file__).resolve().parents[2] / "push"
     for label, command, data in (
-        ("Deploy Worker with SQLite Durable Object", ["npx", "wrangler", "deploy", "--keep-vars"], None),
+        ("Deploy Worker with SQLite Durable Object", ["npx", "wrangler", "deploy"], None),
         ("Set FCM runtime secret", ["npx", "wrangler", "secret", "bulk"], json.dumps({"FCM_SERVICE_ACCOUNT_JSON": raw})),
     ):
         result = subprocess.run(command, cwd=directory, input=data, text=True, capture_output=True)

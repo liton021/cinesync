@@ -63,6 +63,10 @@ if [ "${CINESYNC_FIREBASE_SMOKE:-false}" = "true" ]; then
   run_firebase || status=1
 fi
 
+if [ "${CINESYNC_PUSH_SMOKE:-false}" = "true" ]; then
+  python3 .github/scripts/killed-push-check.py || status=1
+fi
+
 timeout 10s adb logcat -d -b crash -t 200 > phone-crash.txt || true
 timeout 10s adb logcat -d -s chromium AndroidRuntime TestRunner > phone-player.txt || true
 timeout 10s adb logcat -d -s CineSyncRelaySmoke CinesyncRelay FirebaseDatabase FirebaseAuth > phone-relay.txt || true

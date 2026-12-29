@@ -271,7 +271,7 @@ class SyncEngine(
             if (saved.url.startsWith("https://", true) || saved.url.startsWith("http://", true)) {
                 applyContentUrl(saved.url, fromPartner = false)
                 deferredRestore = saved
-                if (peer == null) restoreSavedPosition(saved)
+                if (peer == null || startPaused) restoreSavedPosition(saved)
                 _state.value = _state.value.copy(localPlayer = PlayerState(
                     positionMs = saved.positionMs.coerceAtLeast(0L), durationMs = saved.durationMs.coerceAtLeast(0L),
                     rate = saved.rate.coerceIn(0.25f, 3f),

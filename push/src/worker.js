@@ -44,7 +44,8 @@ export function eventData(body, row, member, now) {
 export function handler(deps = { identity, readRoom }) {
   return async (request, env) => {
     const path = new URL(request.url).pathname;
-    if (request.method === 'GET' && path === '/health') return json({ ok: true, service: 'cinesync-push', protocol: 1 });
+    if (request.method === 'GET' && path === '/health') return json({ ok: true, service: 'cinesync-push', protocol: 1,
+      configured: Boolean(env.ROOMS && env.FIREBASE_PROJECT_ID && env.FIREBASE_DATABASE_URL && env.FCM_SERVICE_ACCOUNT_JSON) });
     if (request.method !== 'POST' || !['/v1/register', '/v1/unregister', '/v1/events'].includes(path)) return json({ error: 'not_found' }, 404);
     if (!request.headers.get('content-type')?.startsWith('application/json')) return json({ error: 'json_required' }, 415);
     if (Number(request.headers.get('content-length') || 0) > 8192) return json({ error: 'too_large' }, 413);
@@ -74,6 +75,7 @@ export function handler(deps = { identity, readRoom }) {
     if (!body || typeof body.room !== 'string' || !ROOM.test(body.room) || !CHANNELS.has(body.channel)) return json({ error: 'invalid_request' }, 400);
     if (path === '/v1/register' && (typeof body.token !== 'string' || !/^[A-Za-z0-9:_-]{32,4096}$/.test(body.token))) return json({ error: 'invalid_token' }, 400);
     if (path === '/v1/events' && (!['chat', 'invite'].includes(body.kind) || !KEY.test(body.key))) return json({ error: 'invalid_event' }, 400);
+    let stage = 'room_namespace';
     try {
       const id = env.ROOMS.idFromName(`${body.channel}:${body.room}`);
       const stub = env.ROOMS.get(id);
@@ -82,22 +84,26 @@ export function handler(deps = { identity, readRoom }) {
       if (path === '/v1/unregister') return await stub.fetch('https://private/unregister', {
         method: 'POST', body: JSON.stringify({ uid }),
       });
+      stage = 'room_membership';
       const meta = await deps.readRoom(env, body.room, 'meta', bearer);
       const member = membership(meta, uid);
       if (!member) return json({ error: 'not_a_two_phone_member' }, 403);
+      stage = 'room_storage';
       if (path === '/v1/register') return await stub.fetch('https://private/register', {
         method: 'POST', body: JSON.stringify({ uid, member, token: body.token, invites: body.invites === true }),
       });
+      stage = 'event_read';
       const row = await deps.readRoom(env, body.room,
         body.kind === 'chat' ? `chat/${body.key}` : 'together/plans/invite', bearer);
       if (row === undefined) return json({ error: 'not_a_member' }, 403);
       if (!row) return json({ error: 'event_not_ready' }, 409);
       const data = eventData(body, row, member, Date.now());
       if (!data) return json({ error: 'event_not_eligible' }, 422);
+      stage = 'room_storage';
       return await stub.fetch('https://private/event', {
         method: 'POST', body: JSON.stringify({ uid, member, data }),
       });
-    } catch { return json({ error: 'temporarily_unavailable' }, 503); }
+    } catch { return json({ error: 'temporarily_unavailable', stage }, 503); }
   };
 }
 
@@ -140,6 +146,7 @@ export class PushRoom {
         if (!this.budget(state, `reg:${body.uid}`, 30, 600000, now)) return json({ error: 'rate_limited' }, 429);
         state.devices[body.uid] = { token: body.token, participant: body.member.participant, invites: body.invites, at: now };
         await this.ctx.storage.put('state', state);
+        if (!await this.ctx.storage.getAlarm()) await this.ctx.storage.setAlarm(now + DEVICE_TTL);
         return json({ ok: true });
       }
       const event = body.data.event;

@@ -213,6 +213,7 @@ jobs:
             phone-relay.txt
             phone-firebase-results.txt
             phone-push-results.txt
+            phone-push-killed-*.txt
           if-no-files-found: warn
 
   push-credentials:
