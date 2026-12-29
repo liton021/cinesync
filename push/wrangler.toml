@@ -1,6 +1,7 @@
 name = "cinesync-push"
 main = "src/worker.js"
-compatibility_date = "2026-12-01"
+# redirect:error requires >= 2026-12-22; older settings reject before any HTTP I/O.
+compatibility_date = "2026-12-22"
 workers_dev = true
 
 # SQLite Durable Objects work on Workers Free; no KV, D1 or paid plan required.

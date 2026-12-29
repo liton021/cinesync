@@ -36,7 +36,7 @@ class PushKilledProcessTest {
                 .setApiKey(checkNotNull(config.apiKey)).setProjectId(config.projectId).setDatabaseUrl(config.databaseUrl).build(), "killed-push-sender")
     }
 
-    @Test fun prepare() = runBlocking {
+    @Test fun prepare(): Unit = runBlocking {
         requireOptIn()
         withTimeout(90_000) {
             val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -72,7 +72,7 @@ class PushKilledProcessTest {
         }
     }
 
-    @Test fun cleanup() = runBlocking {
+    @Test fun cleanup(): Unit = runBlocking {
         requireOptIn()
         val file = File(context.cacheDir, "push-killed-check.json")
         if (!file.isFile) return@runBlocking

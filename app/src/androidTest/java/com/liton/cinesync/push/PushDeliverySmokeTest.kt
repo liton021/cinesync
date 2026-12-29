@@ -19,7 +19,7 @@ import java.util.UUID
 
 /** Opt-in: real Worker -> FCM -> Android notification, only on the CI emulator. */
 class PushDeliverySmokeTest {
-    @Test fun liveChatAndInvitationReachTheEmulatorWithoutALiveRoom() = runBlocking {
+    @Test fun liveChatAndInvitationReachTheEmulatorWithoutALiveRoom(): Unit = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("pushSmoke") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

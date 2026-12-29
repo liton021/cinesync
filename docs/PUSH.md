@@ -84,6 +84,9 @@ deployment check. `/health` reports only public service/protocol/config readines
 Do not use `--keep-vars` when changing the public project/database configuration:
 the deployment must apply the versioned public vars, while Worker secrets remain
 server-side. No credential values belong in Wrangler TOML or a committed env file.
+The compatibility date must remain at least `2026-12-22`: authenticated Google
+calls use `redirect: "error"`, which earlier Worker compatibility settings reject
+before sending a network request.
 
 ## Build and opt-in real delivery QA
 
