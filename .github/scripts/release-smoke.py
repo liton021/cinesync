@@ -31,14 +31,30 @@ def passed(label):
 
 
 def tree():
-    adb("shell", "uiautomator", "dump", "/sdcard/cinesync-release-ui.xml")
-    return ET.fromstring(adb("exec-out", "cat", "/sdcard/cinesync-release-ui.xml"))
+    # uiautomator may exit zero without producing XML while the first cold-boot
+    # window is not yet ready. Never parse the resulting `cat: ...` as XML or
+    # accidentally use a stale tree from the preceding screen.
+    adb("shell", "rm", "-f", "/sdcard/cinesync-release-ui.xml")
+    diagnostic = ""
+    try:
+        diagnostic = adb("shell", "uiautomator", "dump", "--compressed", "/sdcard/cinesync-release-ui.xml")
+        raw = adb("exec-out", "cat", "/sdcard/cinesync-release-ui.xml")
+        result = ET.fromstring(raw)
+    except subprocess.CalledProcessError as error:
+        (OUTPUT / "last-ui-dump.txt").write_text((diagnostic + (error.stdout or "") + (error.stderr or ""))[:1000])
+        return None
+    except ET.ParseError:
+        (OUTPUT / "last-ui-dump.txt").write_text((diagnostic + raw)[:1000])
+        return None
+    (OUTPUT / "last-ui.xml").write_text(raw)
+    return result
 
 
 def wait_node(predicate):
-    until = time.monotonic() + 35
+    until = time.monotonic() + 60
     while time.monotonic() < until:
-        node = next((node for node in tree().iter("node") if predicate(node.attrib)), None)
+        snapshot = tree()
+        node = next((node for node in snapshot.iter("node") if predicate(node.attrib)), None) if snapshot is not None else None
         if node is not None:
             return node
         time.sleep(0.5)
@@ -79,6 +95,12 @@ def main():
     expected = os.environ["RELEASE_TAG"].removeprefix("v")
     assert re.fullmatch(r"\d+\.\d+\.\d+", expected)
     OUTPUT.mkdir(exist_ok=True)
+    boot_log = adb("logcat", "-d", "-b", "main", "-b", "system", "-s", "WindowManager:I", "ActivityManager:E")
+    if re.search(r"ANR in .*com\.google\.android\.apps\.nexuslauncher", boot_log):
+        adb("shell", "am", "force-stop", "com.google.android.apps.nexuslauncher")
+        adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
+    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    adb("shell", "wm", "dismiss-keyguard")
     apk = "out/cinesync-x86_64.apk"
 
     adb("install", apk)
@@ -124,6 +146,12 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except Exception:
+        try:
+            screenshot("stable-failure")
+        except Exception:
+            pass
+        raise
     finally:
         OUTPUT.mkdir(exist_ok=True)
         (OUTPUT / "results.txt").write_text("\n".join(RESULTS) + "\n")
