@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import secrets
 import sys
+import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -15,7 +16,7 @@ BASE = "https://cinesync-push.onelitonbd.workers.dev"
 
 
 def request(url, data=None, token=None, method=None):
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "User-Agent": "CineSync-Actions-Check/1.0"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = Request(url, data=None if data is None else json.dumps(data).encode(), headers=headers, method=method)
@@ -23,7 +24,11 @@ def request(url, data=None, token=None, method=None):
         with urlopen(req, timeout=25) as response:
             return response.status, json.load(response)
     except HTTPError as error:
-        return error.code, json.loads(error.read())
+        body = error.read()
+        try:
+            return error.code, json.loads(body)
+        except ValueError:
+            raise CheckFailed(f"HTTP {error.code} non-JSON response") from None
 
 
 def auth(action, body):
@@ -36,8 +41,12 @@ def database(room, path, token, data):
 
 def check(condition, name):
     if not condition:
-        raise RuntimeError(name)
+        raise CheckFailed(name)
     print(f"{name}: PASS", flush=True)
+
+
+class CheckFailed(Exception):
+    pass
 
 
 def main():
@@ -45,7 +54,15 @@ def main():
     room = "P" + "".join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(7))
     payload = {"room": room, "channel": "debug"}
     try:
-        status, health = request(BASE + "/health")
+        status, health = 0, {}
+        for attempt in range(6):
+            try:
+                status, health = request(BASE + "/health")
+                if status == 200 and health.get("protocol") == 1:
+                    break
+            except Exception:
+                pass
+            time.sleep(2 ** attempt)
         check(status == 200 and health.get("protocol") == 1, "Deployed Worker health")
         for _ in range(3):
             status, user = auth("signUp", {"returnSecureToken": True})
@@ -101,7 +118,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
+    except Exception as error:
         # Third-party exception strings can contain URLs with ID tokens/API keys.
-        print("Live push check failed; sensitive responses were not logged.", file=sys.stderr)
+        safe = str(error) if isinstance(error, CheckFailed) else type(error).__name__
+        print(f"Live push check failed ({safe}); sensitive responses were not logged.", file=sys.stderr)
         sys.exit(1)

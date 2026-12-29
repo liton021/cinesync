@@ -148,6 +148,6 @@ class RoomPersistenceTest {
         engine.setPlayerState(PlayerState(hooked = true, paused = true, durationMs = saved.durationMs))
         engine.togglePlayback()
         assertFalse(engine.state.value.manualResume)
-        assertTrue(player.commands.any { it is PlayerCommand.PlayAt })
+        assertEquals(PlayerCommand.Play, player.commands.last())
     }
 }
