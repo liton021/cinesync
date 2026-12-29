@@ -75,7 +75,7 @@ export function handler(deps = { identity, readRoom }) {
     } catch { return json({ error: 'invalid_json' }, 400); }
     if (!body || typeof body.room !== 'string' || !ROOM.test(body.room) || !CHANNELS.has(body.channel)) return json({ error: 'invalid_request' }, 400);
     if (path === '/v1/register' && (typeof body.token !== 'string' || !/^[A-Za-z0-9:_-]{32,4096}$/.test(body.token))) return json({ error: 'invalid_token' }, 400);
-    if (path === '/v1/events' && (!['chat', 'invite'].includes(body.kind) || !KEY.test(body.key))) return json({ error: 'invalid_event' }, 400);
+    if (path === '/v1/events' && (!['chat', 'invite'].includes(body.kind) || typeof body.key !== 'string' || !KEY.test(body.key))) return json({ error: 'invalid_event' }, 400);
     let stage = 'room_namespace';
     try {
       const id = env.ROOMS.idFromName(`${body.channel}:${body.room}`);

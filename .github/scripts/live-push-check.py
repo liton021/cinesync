@@ -21,15 +21,19 @@ def request(url, data=None, token=None, method=None):
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = Request(url, data=None if data is None else json.dumps(data).encode(), headers=headers, method=method)
-    try:
-        with urlopen(req, timeout=25) as response:
-            return response.status, json.load(response)
-    except HTTPError as error:
-        body = error.read()
+    for attempt in range(4):
         try:
-            return error.code, json.loads(body)
-        except ValueError:
-            raise CheckFailed(f"HTTP {error.code} non-JSON response") from None
+            with urlopen(req, timeout=25) as response:
+                return response.status, json.load(response)
+        except HTTPError as error:
+            body = error.read()
+            if url.startswith(BASE) and error.code in (429, 500, 502, 503, 504) and attempt < 3:
+                time.sleep(2 ** attempt)
+                continue
+            try:
+                return error.code, json.loads(body)
+            except ValueError:
+                raise CheckFailed(f"HTTP {error.code} non-JSON response") from None
 
 
 def auth(action, body):
@@ -95,6 +99,12 @@ def main():
         check(True, "Non-member registration rejected")
         for user in (owner, guest):
             status, response = request(BASE + "/v1/register", register, user["idToken"])
+            if status != 200:
+                reason = response.get("error")
+                stage = response.get("stage")
+                allowed = {"unauthorized", "not_a_two_phone_member", "rate_limited", "temporarily_unavailable",
+                           "room_namespace", "room_membership", "room_storage", "event_read"}
+                raise CheckFailed(f"Member registration HTTP {status}; " + (reason if reason in allowed else "unexpected_response") + "; " + (stage if stage in allowed else ""))
             check(status == 200 and response == {"ok": True}, "Private member registration")
             status, _ = request(BASE + "/v1/unregister", payload, user["idToken"])
             check(status == 200, "Private registration removal")

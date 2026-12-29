@@ -17,7 +17,7 @@ export async function identity(token, env) {
 export async function readRoom(env, room, path, token) {
   const url = new URL(`${env.FIREBASE_DATABASE_URL}/rooms/${room}/${path}.json`);
   url.searchParams.set('auth', token);
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(7000) });
+  const response = await fetch(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(7000) });
   if (response.status === 401 || response.status === 403) return undefined;
   if (!response.ok) throw Object.assign(new Error('database'), { code: `database_http_${response.status}` });
   return response.json();
