@@ -171,9 +171,9 @@ fun HomeScreen(
         dismissButton = { TextButton(onClick = { confirmForget = false }) { Text(stringResource(R.string.cancel_action)) } })
     if (reminder != null) AlertDialog(onDismissRequest = onDismissReminder,
         title = { Text("${stringResource(R.string.movie_night)} · $reminder") }, text = { Text(stringResource(R.string.open_question)) },
-        confirmButton = { TextButton(enabled = !busy, onClick = {
-            onDismissReminder(); open(reminder, pair?.takeIf { it.code == reminder }?.wasHost
-                ?: history.firstOrNull { it.code == reminder }?.wasHost ?: false)
+         confirmButton = { TextButton(enabled = !busy, onClick = {
+            open(reminder, pair?.takeIf { it.code == reminder }?.wasHost
+                 ?: history.firstOrNull { it.code == reminder }?.wasHost ?: false)
         }) { Text(stringResource(R.string.open_room)) } }, dismissButton = { TextButton(onClick = onDismissReminder) { Text(stringResource(R.string.later)) } })
 }
 

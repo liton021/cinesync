@@ -1,0 +1,21 @@
+name = "cinesync-push"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# SQLite Durable Objects work on Workers Free; no KV, D1 or paid plan required.
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "PushRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PushRoom"]
+
+[vars]
+FIREBASE_PROJECT_ID = "flowmindbd"
+FIREBASE_DATABASE_URL = "https://flowmindbd-default-rtdb.asia-southeast1.firebasedatabase.app"
+
+# ID tokens, FCM tokens, message content and service-account values are never logged.
+[observability]
+enabled = false

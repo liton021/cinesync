@@ -232,19 +232,19 @@ class SyncEngine(
         return (player.positionMs + (elapsed * player.rate).toLong()).coerceIn(0L, end)
     }
 
-    suspend fun createRoom(code: String): Result<Unit> {
+    suspend fun createRoom(code: String, startPaused: Boolean = false): Result<Unit> {
         val result = transport.openAsHost(code)
-        if (result.isSuccess) startRoom(code, RoomRole.Host)
+        if (result.isSuccess) startRoom(code, RoomRole.Host, startPaused)
         return result
     }
 
-    suspend fun joinRoom(code: String, hostAddress: String = ""): Result<Unit> {
+    suspend fun joinRoom(code: String, hostAddress: String = "", startPaused: Boolean = false): Result<Unit> {
         val result = transport.joinAsGuest(code, hostAddress)
-        if (result.isSuccess) startRoom(code, RoomRole.Guest)
+        if (result.isSuccess) startRoom(code, RoomRole.Guest, startPaused)
         return result
     }
 
-    private suspend fun startRoom(code: String, requestedRole: RoomRole) {
+    private suspend fun startRoom(code: String, requestedRole: RoomRole, startPaused: Boolean = false) {
         val network = _state.value.networkAvailable
         moments.resetRoom()
         resetPlayback()
@@ -264,6 +264,7 @@ class SyncEngine(
             partnerPresent = peer != null,
             partnerName = peer?.name,
             networkAvailable = network,
+            manualResume = startPaused,
         )
         moments.connectionChanged()
         transport.loadRoomState()?.let { saved ->
@@ -317,6 +318,7 @@ class SyncEngine(
     }
 
     private fun startQueuedPlayback() {
+        if (state.value.manualResume) return
         // Page load time is not movie time. Start the next item at 0 even on a slow phone.
         pendingPlayback = PendingPlayback(0L, true, 1f, now(), freshStart = true)
         _state.value = state.value.copy(localPlayer = PlayerState(paused = false))
@@ -331,9 +333,11 @@ class SyncEngine(
     private fun applyContentUrl(url: String, fromPartner: Boolean) {
         // A repeated link must not restart a video already playing.
         if (_state.value.contentUrl == url) return
+        val held = _state.value.manualResume
         resetPlayback()
         _state.value = _state.value.copy(
             contentUrl = url,
+            manualResume = held,
             needsReload = false,
             localPlayer = PlayerState(),
             toast = if (fromPartner) null else _state.value.toast,

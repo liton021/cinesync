@@ -26,6 +26,7 @@ import com.liton.cinesync.sync.CHAT_TEXT_LIMIT
 import com.liton.cinesync.sync.supportedGifUrl
 import com.liton.cinesync.sync.QUEUE_LIMIT
 import com.liton.cinesync.sync.validVideoUrl
+import com.liton.cinesync.push.PushWork
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -62,6 +63,7 @@ internal class FirebaseRoomTransport(
     private val clientId: String,
     private val nameProvider: () -> String = { "Movie fan" },
     private val cache: RoomCache = PreferencesRoomCache(context),
+    private val enqueuePush: (String, String) -> Unit = { room, key -> PushWork.event(context.applicationContext, room, "chat", key) },
     private val databaseProvider: suspend () -> FirebaseDatabase = { FirebaseBackend.database(context.applicationContext) },
 ) : RoomTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -257,8 +259,11 @@ internal class FirebaseRoomTransport(
             // updateChildren preserves a partner's receipt if the server accepted
             // an earlier attempt just before the sender lost its connection.
             active.room.child("chat/${stored.remoteKey}").updateChildren(
-                message.toMap() + mapOf("createdAtMs" to stored.createdAtMs),
+                message.toMap() + mapOf("createdAtMs" to stored.createdAtMs, "pushAt" to ServerValue.TIMESTAMP),
             ).awaitResult()
+            // Independent durable work survives room teardown and process death.
+            // A push failure must never change an already-saved chat to Failed.
+            runCatching { enqueuePush(active.code, stored.remoteKey) }
             cache.mergeChats(active.code, listOf(stored.copy(delivery = ChatDelivery.SENT)))
             active.emit?.invoke(RoomEvent.ChatStatus(id, ChatDelivery.SENT))
             pruneChat(active)

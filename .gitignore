@@ -13,6 +13,9 @@ keystore/
 *.keystore
 !debug.keystore
 app/google-services.json
+node_modules/
+.wrangler/
+.dev.vars
 
 # This database URL is public client configuration. Protect the database with
 # Firebase Authentication and restrictive RTDB rules before public launch.

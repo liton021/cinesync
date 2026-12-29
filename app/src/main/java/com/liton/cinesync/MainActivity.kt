@@ -26,6 +26,9 @@ import com.liton.cinesync.ui.CinesyncApp
 import com.liton.cinesync.ui.theme.CinesyncTheme
 import com.liton.cinesync.ui.theme.Ink
 import com.liton.cinesync.sync.sharedVideoLink
+import com.liton.cinesync.push.PushNotifications
+import com.liton.cinesync.push.PushState
+import com.liton.cinesync.push.PushWork
 
 class MainActivity : ComponentActivity() {
     var roomPip by mutableStateOf(false)
@@ -36,6 +39,8 @@ class MainActivity : ComponentActivity() {
         private set
     var reminderRoom by mutableStateOf<String?>(null)
         private set
+    var pushRoom by mutableStateOf<String?>(null)
+        private set
 
     private fun readIncoming(intent: Intent) {
         when (intent.action) {
@@ -44,22 +49,25 @@ class MainActivity : ComponentActivity() {
                 if (sharedLink == null) android.widget.Toast.makeText(this, R.string.share_link_hint, android.widget.Toast.LENGTH_SHORT).show()
             }
             MovieReminder.OPEN -> reminderRoom = intent.getStringExtra("room")?.takeIf { it.matches(Regex("[A-Z0-9]{4,8}")) }
+            PushNotifications.OPEN -> pushRoom = intent.getStringExtra("room")?.takeIf { PushState.knownRoom(this, it) }
         }
     }
 
     fun consumeLink() { sharedLink = null }
     fun consumeReminder() { reminderRoom = null }
+    fun consumePush() { pushRoom = null }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("sharedLink", sharedLink)
         outState.putString("reminderRoom", reminderRoom)
+        outState.putString("pushRoom", pushRoom)
     }
     var pipSourceBounds: Rect? = null
     private var pipEligible = false
     private var pipPaused = true
     private var roomPipParams: PictureInPictureParams? = null
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { PushWork.refresh(this) }
     val pipSupported: Boolean get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,6 +75,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) readIncoming(intent) else {
             sharedLink = savedInstanceState.getString("sharedLink")
             reminderRoom = savedInstanceState.getString("reminderRoom")
+            pushRoom = savedInstanceState.getString("pushRoom")
         }
         WindowCompat.setDecorFitsSystemWindows(window, true)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
@@ -122,7 +131,7 @@ class MainActivity : ComponentActivity() {
         roomPip = isInPictureInPictureMode
     }
 
-    override fun onResume() { super.onResume(); RoomSession.current?.setVisible(true) }
+    override fun onResume() { super.onResume(); RoomSession.current?.setVisible(true); PushWork.refresh(this) }
     override fun onPause() { RoomSession.current?.setVisible(false); super.onPause() }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

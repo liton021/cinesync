@@ -20,7 +20,11 @@ data class TogetherState(
 )
 
 /** No presence or playback subscription is needed to see an invitation on Home. */
-internal class TogetherStore(private val client: String, private val database: suspend () -> FirebaseDatabase) {
+internal class TogetherStore(
+    private val client: String,
+    private val enqueueInvite: (String, String) -> Unit = { _, _ -> },
+    private val database: suspend () -> FirebaseDatabase,
+) {
     private suspend fun room(code: String): DatabaseReference {
         require(code.matches(Regex("[A-Z0-9]{4,8}")))
         return database().reference.child("rooms/$code/together")
@@ -53,8 +57,10 @@ internal class TogetherStore(private val client: String, private val database: s
     }
 
     suspend fun invite(code: String, name: String): Unit = withTimeout(12_000) {
+        val id = java.util.UUID.randomUUID().toString()
         room(code).child("plans/invite").setValue(mapOf("name" to name.take(40), "from" to client,
-            "at" to ServerValue.TIMESTAMP)).awaitResult()
+            "id" to id, "at" to ServerValue.TIMESTAMP)).awaitResult()
+        runCatching { enqueueInvite(code, id) }
     }
 
     suspend fun schedule(code: String, time: Long?): Unit = withTimeout(12_000) {

@@ -1,0 +1,15 @@
+{
+  "name": "cinesync-push",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "deploy": "wrangler deploy --keep-vars"
+  },
+  "dependencies": {
+    "jose": "6.3.1"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

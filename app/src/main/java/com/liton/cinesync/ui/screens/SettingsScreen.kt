@@ -124,12 +124,14 @@ fun SettingsScreen(
             }
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Background messages", style = CineType.Label, color = TextPrimary)
-                    Text("Notify me while a room is open. Leaving the room stops notifications.", style = CineType.Caption, color = TextSecondary)
+                    Text("Messages & invitations", style = CineType.Label, color = TextPrimary)
+                    Text("Messages from recent rooms and invitations from your paired room—even when CineSync is closed.", style = CineType.Caption, color = TextSecondary)
                 }
                 Switch(checked = chatNotifications, onCheckedChange = onChatNotificationsChange)
             }
             val context = LocalContext.current
+            val pushStatus by com.liton.cinesync.push.PushState.status.collectAsState()
+            Text(pushStatus, Modifier.padding(top = 8.dp), style = CineType.Caption, color = TextSecondary)
             if (chatNotifications && !RoomService.notificationsAllowed(context)) TextButton(onClick = {
                 context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))

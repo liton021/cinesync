@@ -14,6 +14,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.liton.cinesync.sync.*
+import com.liton.cinesync.push.PushState
+import com.liton.cinesync.push.PushNotifications
 import kotlinx.coroutines.*
 import java.util.UUID
 
@@ -21,7 +23,6 @@ import java.util.UUID
 class RoomService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var started = false
-    private val replyToken = UUID.randomUUID().toString()
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -49,24 +50,8 @@ class RoomService : Service() {
                     if (notice != null && notice.id != lastNotice) {
                         lastNotice = notice.id
                         if (!session.appVisible && session.chatNotifications && notificationsAllowed(this@RoomService)) {
-                            session.replyToken = replyToken
-                            val target = Intent(this@RoomService, ReplyReceiver::class.java)
-                                .setAction(replyToken).putExtra("room", state.roomCode).putExtra("message", notice.id)
-                            val flags = PendingIntent.FLAG_CANCEL_CURRENT or
-                                (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-                            val reply = NotificationCompat.Action.Builder(R.drawable.ic_notification, getString(R.string.reply_message),
-                                PendingIntent.getBroadcast(this@RoomService, 40, target, flags))
-                                .addRemoteInput(RemoteInput.Builder("reply").setLabel(getString(R.string.message_hint)).build())
-                                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
-                            manager.notify(CHAT_NOTIFICATION, NotificationCompat.Builder(this@RoomService, CHAT_CHANNEL)
-                                .setSmallIcon(R.drawable.ic_notification)
-                                .setContentTitle(notice.name).setContentText(notice.text.take(200))
-                                .setStyle(NotificationCompat.BigTextStyle().bigText(notice.text.take(1000)))
-                                .setContentIntent(openRoomIntent(this@RoomService)).setAutoCancel(true)
-                                .addAction(reply)
-                                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                                .setCategory(NotificationCompat.CATEGORY_MESSAGE).build())
-                        }
+                            showChatNotification(this@RoomService, state.roomCode, notice)
+                        } else if (session.appVisible) PushState.claim(this@RoomService, state.roomCode, "chat:${notice.id}")
                     }
                 }
             }
@@ -88,6 +73,32 @@ class RoomService : Service() {
         private const val CHAT_CHANNEL = "room-messages"
         private const val ROOM_NOTIFICATION = 200
         private const val CHAT_NOTIFICATION = 201
+        internal fun showChatNotification(context: Context, room: String, notice: ChatNotice, claimed: Boolean = false) {
+            if (!notificationsAllowed(context) || !claimed && !PushState.claim(context, room, "chat:${notice.id}")) return
+            val manager = getManager(context)
+            manager.createNotificationChannel(NotificationChannel(CHAT_CHANNEL, "Room messages", NotificationManager.IMPORTANCE_DEFAULT))
+            val session = RoomSession.current?.takeIf { it.engine.state.value.roomCode == room }
+            val notification = NotificationCompat.Builder(context, CHAT_CHANNEL).setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(notice.name).setContentText(notice.text.take(200))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(notice.text.take(1000)))
+                .setContentIntent(if (session != null) openRoomIntent(context) else PushNotifications.openRoom(context, room))
+                .setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            // A live session can reply inline. A cold notification opens the
+            // room safely instead of silently starting a WebView/background room.
+            if (session != null) {
+                val token = UUID.randomUUID().toString()
+                session.replyToken = token
+                val target = Intent(context, ReplyReceiver::class.java).setAction(token)
+                    .putExtra("room", room).putExtra("message", notice.id)
+                val flags = PendingIntent.FLAG_CANCEL_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                notification.addAction(NotificationCompat.Action.Builder(R.drawable.ic_notification, context.getString(R.string.reply_message),
+                    PendingIntent.getBroadcast(context, 40, target, flags))
+                    .addRemoteInput(RemoteInput.Builder("reply").setLabel(context.getString(R.string.message_hint)).build())
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build())
+            }
+            manager.notify(CHAT_NOTIFICATION, notification.build())
+        }
         fun notificationsAllowed(context: Context): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
             (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
         fun clearChatNotification(context: Context) { getManager(context).cancel(CHAT_NOTIFICATION) }

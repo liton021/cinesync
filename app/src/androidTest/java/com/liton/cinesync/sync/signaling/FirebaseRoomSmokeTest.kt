@@ -52,7 +52,7 @@ class FirebaseRoomSmokeTest {
                 scope = CoroutineScope(cacheJob), produceFile = { file },
             ))
             val id = "ci-$suffix-$label"
-            val transport = FirebaseRoomTransport(context, id, { label }, cache) { db }
+            val transport = FirebaseRoomTransport(context, id, { label }, cache, enqueuePush = { _, _ -> }) { db }
             val phone = Phone(id, app, db, transport, file)
             phones += phone
             withTimeout(20_000L) { FirebaseAuth.getInstance(app).signInAnonymously().awaitResult() }

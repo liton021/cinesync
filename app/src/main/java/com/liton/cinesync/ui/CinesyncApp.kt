@@ -49,12 +49,14 @@ fun CinesyncApp() {
     var orientationLock by remember { mutableStateOf<Int?>(null) }
     val inPip = main?.roomPip == true
     val incoming = main?.sharedLink
-    LaunchedEffect(incoming, main?.reminderRoom) {
-        if (incoming != null || main?.reminderRoom != null) screen = if (uiState.roomCode != null) Screen.ROOM else Screen.HOME
-        if (uiState.roomCode != null && main?.reminderRoom != null) {
-            engine.showMessage(if (main.reminderRoom == uiState.roomCode) context.getString(R.string.night_now)
-                else context.getString(R.string.night_other_room, main.reminderRoom))
-            main.consumeReminder()
+    LaunchedEffect(incoming, main?.reminderRoom, main?.pushRoom) {
+        val target = main?.pushRoom ?: main?.reminderRoom
+        if (incoming != null || target != null) screen = if (uiState.roomCode != null) Screen.ROOM else Screen.HOME
+        if (uiState.roomCode != null && target != null) {
+            engine.showMessage(if (target == uiState.roomCode) context.getString(R.string.night_now)
+                else context.getString(R.string.night_other_room, target))
+            main?.consumeReminder()
+            main?.consumePush()
         }
     }
 
@@ -101,11 +103,15 @@ fun CinesyncApp() {
         Screen.HOME -> HomeScreen(profile.name, history, onOpenSettings = { screen = Screen.SETTINGS },
             films = films, pair = pair, together = together, onInvite = session::sendInvite,
             onForget = { scope.launch { settings.pair(null) } }, pendingLink = incoming,
-            onDiscardLink = { main?.consumeLink() }, reminder = main?.reminderRoom, onDismissReminder = { main?.consumeReminder() },
+            onDiscardLink = { main?.consumeLink() }, reminder = main?.pushRoom ?: main?.reminderRoom,
+            onDismissReminder = { main?.consumeReminder(); main?.consumePush() },
             onOpenRoom = { code, asHost ->
-                val result = if (asHost) engine.createRoom(code) else engine.joinRoom(code)
+                val paused = main?.pushRoom == code
+                val result = if (asHost) engine.createRoom(code, startPaused = paused) else engine.joinRoom(code, startPaused = paused)
                 result.onSuccess {
                     settings.recordRoom(code, wasHost = engine.state.value.roomRole == RoomRole.Host)
+                    main?.consumePush()
+                    if (main?.reminderRoom == code) main.consumeReminder()
                     screen = Screen.ROOM
                     if (notifications) main?.requestRoomNotifications()
                     runCatching { session.startBackgroundConnection() }.onFailure {

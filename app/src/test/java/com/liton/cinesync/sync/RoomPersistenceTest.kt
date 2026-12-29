@@ -129,4 +129,25 @@ class RoomPersistenceTest {
         assertNull(engine.state.value.contentUrl)
         assertTrue(player.commands.isEmpty())
     }
+
+    @Test fun notificationEntryNeverAutoplaysSavedOrLivePlaybackUntilPlayIsChosen() = runTest {
+        val player = Player()
+        val relay = Relay().apply {
+            saved = this@RoomPersistenceTest.saved
+            partner.value = PartnerInfo("host", "Sam", RoomRole.Host)
+        }
+        val engine = SyncEngine(player, relay, backgroundScope, "guest", now = { testScheduler.currentTime })
+        engine.joinRoom("ABCDEF", startPaused = true)
+        runCurrent()
+        assertTrue(engine.state.value.manualResume)
+        relay.inbox.emit(RoomEvent.Message(SyncMessage(id = "live", from = "host", type = MessageType.STATE, roomTs = 0L,
+            payload = Payload(url = saved.url, pos = 800_000L, playing = true))))
+        engine.setPlayerState(PlayerState(hooked = true, paused = false, durationMs = saved.durationMs))
+        assertEquals(PlayerCommand.Pause, player.commands.last())
+        assertTrue(engine.state.value.manualResume)
+        engine.setPlayerState(PlayerState(hooked = true, paused = true, durationMs = saved.durationMs))
+        engine.togglePlayback()
+        assertFalse(engine.state.value.manualResume)
+        assertTrue(player.commands.any { it is PlayerCommand.PlayAt })
+    }
 }

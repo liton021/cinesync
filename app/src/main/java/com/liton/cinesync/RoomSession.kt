@@ -24,6 +24,8 @@ import com.liton.cinesync.sync.signaling.TogetherState
 import com.liton.cinesync.sync.signaling.WatchMemory
 import com.liton.cinesync.ui.LocalRoomTransport
 import com.liton.cinesync.web.*
+import com.liton.cinesync.push.PushWork
+import com.liton.cinesync.push.PushNotifications
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -36,7 +38,8 @@ class RoomSession private constructor(context: Context, profile: Profile, transp
     val player = PlayerWebView(app).apply { loadBlank() }
     val browser = PlayerWebView(app).apply { loadBlank() }
     private var displayName = profile.name.ifBlank { "Movie fan" }
-    private val shared = if (transport == null && relayConfigured) TogetherStore(profile.participantId) {
+    private val shared = if (transport == null && relayConfigured) TogetherStore(profile.participantId,
+        { code, key -> PushWork.event(app, code, "invite", key) }) {
         FirebaseBackend.database(app)
     } else null
     private val visible = MutableStateFlow(true)
@@ -192,6 +195,7 @@ class RoomSession private constructor(context: Context, profile: Profile, transp
         this.visible.value = visible
         if (!visible) { engine.checkpoint(); engine.setTyping(false) }
         else RoomService.clearChatNotification(app)
+        if (visible) PushNotifications.clear(app)
     }
 
     fun leave() {
