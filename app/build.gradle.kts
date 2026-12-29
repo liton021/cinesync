@@ -20,8 +20,8 @@ android {
         applicationId = "com.liton.cinesync"
         minSdk = 26
         targetSdk = 34
-        versionCode = 29
-        versionName = "0.7.0"
+        versionCode = 30
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }

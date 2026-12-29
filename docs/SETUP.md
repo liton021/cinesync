@@ -51,21 +51,25 @@ for 32-bit ARM devices, or `cinesync-preview-x86_64.apk` for x86_64 emulators.
 From the repository root:
 
 ```bash
-git tag -a v0.6.0 -m 'CineSync v0.6.0'
-git push origin v0.6.0
+git tag -a v1.0.0 -m 'CineSync v1.0.0'
+git push origin v1.0.0
 ```
 
 Use the tag matching `versionName` in `app/build.gradle.kts`. The Release
 workflow tests the app, builds signed APKs, verifies the packages, versions and
 architectures, then publishes them with `SHA256SUMS.txt` on GitHub Releases.
+Stable runs also install the signed x86_64 APK on an Android 14 emulator, check
+first launch, and verify an in-place upgrade from v0.6.0 preserves the profile.
+Versioned notes live in `docs/releases/<tag>.md`; keep them honest about delivery
+and site-compatibility limits.
 
 For installable signed APKs on a branch, run
-`gh workflow run release.yml --ref <branch> -f version=v0.6.0 -f publish=false`.
+`gh workflow run release.yml --ref <branch> -f version=v1.0.0 -f publish=false`.
 This stores each APK and the checksums as individual Actions artifacts. Pushing
 a version tag still publishes the release.
 
 For the separately installed Preview update channel, run Release on the feature
-branch with `-f version=v0.6.0-preview.1 -f channel=preview -f publish=false`.
+branch with `-f version=v1.0.0-preview.1 -f channel=preview -f publish=false`.
 The suffix must be `-preview.<number>`. Its files are named
 `cinesync-preview-<abi>.apk`. A published Preview is a GitHub prerelease and never
 replaces `/releases/latest`. Increment the suffix for another Preview of the

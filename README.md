@@ -9,6 +9,10 @@ you watch.
 
 Built for exactly two people at a distance — not a social platform.
 
+**CineSync 1.0.0 · Stable launch** — [Download the Android APK](https://github.com/liton021/cinesync/releases/latest).
+Choose ARM64 for most phones, and install the same version on both devices.
+Android 8.0 or later is required; Google Play services are needed for closed-app push.
+
 ---
 
 ## Screens
@@ -44,8 +48,8 @@ Built for exactly two people at a distance — not a social platform.
   received it. Typing indicators expire automatically.
 - Reading older chat keeps your place. A new-message button returns to the
   latest replies. The composer expands for long messages, up to 2,000 characters.
-- Live-room messages use Android notifications in the background. The current
-  v0.7.0 Preview also supports [private FCM push](docs/PUSH.md) for recent-room
+- Live-room messages use Android notifications in the background. v1.0.0 also
+  supports [private FCM push](docs/PUSH.md) for recent-room
   messages and paired Movie night invitations after leaving the room or swiping
   away the task. Android Force stop still blocks delivery until reopening.
 
@@ -128,11 +132,16 @@ If that file is absent the app still builds and runs, but cross-device rooms are
 
 ## Current status
 
-The [v0.7.0 Movie night Preview](docs/MOVIE_NIGHT.md) adds two-phone pairing,
-shared breaks, invitations, local reminders, playback recovery and new player,
-chat and browser controls. Use the same Preview on both phones when testing.
-The latest Preview adds [FCM + Cloudflare Workers push](docs/PUSH.md), without a
-paid Firebase plan. Physical two-phone background-delivery testing is still required.
+**v1.0.0** promotes the verified Movie night and push Preview feature set to the
+Stable launch: [two-phone pairing, shared breaks, invitations and reminders](docs/MOVIE_NIGHT.md),
+playback recovery, richer chat and [FCM + Cloudflare Workers push](docs/PUSH.md)
+without a paid Firebase plan. Live emoji and heart buttons require both partners
+to be in the room; they are disabled while watching alone.
+
+Existing signed Stable installs update in place. Preview is a separate package:
+install Stable on both phones and create/pair a Stable room; Preview data is not
+automatically imported. Emulator/CI checks do not guarantee every physical
+phone's background delivery or compatibility with every video site.
 
 `v0.6.0` adds richer chat, a shared watch queue, connection status,
 manual resync, background notifications, PiP and verified update downloads.

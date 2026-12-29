@@ -158,12 +158,19 @@ room reads and writes for testing only.
 
 ## v0.7.0 — Movie night (Preview)
 
-See [the Preview guide](MOVIE_NIGHT.md) for the selected scope and two-phone checks.
+See [the Movie night guide](MOVIE_NIGHT.md) for the selected scope and two-phone checks.
 
 - Player: disconnect pause, quality, double tap, scrub and finish times, ambient light, adaptive buffering, low data and renderer recovery.
 - Together: live emoji, hearts, timed breaks, memories, local movie reminders, a paired room and invitations.
 - Chat: stickers and direct GIF links, edits, swipe reply, notification replies and landscape opacity.
 - Links: Android share, favourites, browser history, Continue watching, up next and random queue picks.
+
+## v1.0.0 — Stable launch
+
+- Promote the reviewed Movie night and push feature set; no new live-reaction behaviour.
+- FCM recent-room chat and paired invitations, durable retry and shared notification deduplication.
+- Paused cold-notification entry and preserved Stable identity/signing for in-place updates.
+- Signed per-ABI APKs, versioned launch notes and emulator first-launch/upgrade checks.
 
 ## Future
 
@@ -172,7 +179,7 @@ See [the Preview guide](MOVIE_NIGHT.md) for the selected scope and two-phone che
 - [ ] Playback rate control
 - [ ] Automated room retention after long inactivity
 
-## v1.0.0 — Couple-ready
+## Further hardening (not included in v1.0.0)
 
 - [ ] End-to-end encrypted room messages
 - [ ] Hardened room codes and rate limits

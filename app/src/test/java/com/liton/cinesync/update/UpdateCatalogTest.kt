@@ -38,4 +38,14 @@ class UpdateCatalogTest {
         file.appendText("modified")
         assertTrue(runCatching { UpdateCatalog.verifyChecksum(file, hash) }.isFailure)
     }
+
+    @Test fun launchPromotesStableWithoutMixingPreviewPackages() {
+        val catalog = "[${release("1.0.0", false, "cinesync")},${release("0.7.0-preview.125", true, "cinesync-preview")},${release("0.6.0", false, "cinesync")}]"
+        val upgrade = UpdateCatalog.select(catalog, UpdateChannel.STABLE, "arm64-v8a", "0.6.0", "com.liton.cinesync")!!
+        assertEquals("1.0.0", upgrade.version)
+        assertEquals("cinesync-arm64-v8a.apk", upgrade.assetName)
+        assertNull(UpdateCatalog.select(catalog, UpdateChannel.STABLE, "arm64-v8a", "1.0.0", "com.liton.cinesync"))
+        assertNull(UpdateCatalog.select(catalog, UpdateChannel.PREVIEW, "arm64-v8a", "0.7.0-preview.125", "com.liton.cinesync.preview"))
+        assertEquals("1.0.0", UpdateCatalog.select(catalog, UpdateChannel.STABLE, "arm64-v8a", "0.7.0-preview.125", "com.liton.cinesync.preview")?.version)
+    }
 }

@@ -1,9 +1,10 @@
-# CineSync · Movie night Preview
+# CineSync · Movie night
 
 The selected scope is 27 items. Voice and push-to-talk (#17, #18) are deferred.
-Use the matching Preview APK on **both** phones. Preview has its own local data
-and anonymous identity, separate from Stable. Make a new Preview room if your
-Stable devices already occupy both places in a room.
+The Movie night feature set is included in **v1.0.0 Stable** after Preview review.
+Use the matching Stable APK on **both** phones. Preview has its own local data and
+anonymous identity, separate from Stable. When moving from Preview, install
+Stable on both phones and create/pair a Stable room; no Preview data is imported.
 
 ## Where to find things
 
@@ -30,7 +31,7 @@ Stable devices already occupy both places in a room.
   listener; it does not release a membership slot. After clearing app data or
   changing phones, create and pair a new room. No account/password is required.
   Invitations appear on the paired Home screen, including when it next connects
-  within an hour. The latest push-enabled Preview also sends paired invitations
+  within an hour. v1.0.0 also sends paired invitations
   through FCM when the room is closed; see [PUSH.md](PUSH.md) for setup and delivery
   limits. Unpairing stops those invitations, but recent-room chat can still notify.
   Both phones need to sync a schedule or
@@ -46,7 +47,9 @@ Stable devices already occupy both places in a room.
   direct HTTPS GIF/WebP media link from Tenor or GIPHY. Other URLs stay text.
   Supported links load directly from the media host, with no provider search or
   API key. Live reactions disappear; a special heart also vibrates the receiving
-  phone. Reply directly from a message notification while the room is active.
+  phone. Both partners must be connected in the room for the live-reaction and
+  heart buttons to become active. These are not offline messages or push alerts.
+  Reply directly from a message notification while the room is active.
   A notification reply does not mark the chat Seen.
 - **Links & queue (#44, #45, #46, #48, #49, #54):** share a text link to CineSync
   from Android. Choose a room, then open it or queue it. The browser star saves

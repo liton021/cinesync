@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version tag matching the app version (e.g. v0.4.4)'
+        description: 'Version tag matching the app version (e.g. v1.0.0)'
         required: true
       publish:
         description: Publish the signed APKs on GitHub Releases
@@ -25,11 +25,31 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ inputs.version || github.ref_name }}
       RELEASE_CHANNEL: ${{ inputs.channel || (contains(github.ref_name, '-preview') && 'preview' || 'stable') }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Validate release tag and versioned notes
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          tag = os.environ["RELEASE_TAG"]
+          channel = os.environ["RELEASE_CHANNEL"]
+          pattern = r"v(\d+\.\d+\.\d+)" + (r"-preview\.\d+" if channel == "preview" else "")
+          match = re.fullmatch(pattern, tag)
+          assert match, "Invalid release tag/channel"
+          app = Path("app/build.gradle.kts").read_text()
+          assert re.search(r'versionName\s*=\s*"' + re.escape(match[1]) + '"', app), "Tag must match versionName"
+          notes = Path("docs/releases/v" + match[1] + ".md")
+          assert notes.is_file(), "Add versioned release notes before building"
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("RELEASE_NOTES=" + str(notes) + "\n")
+          PY
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -101,7 +121,9 @@ jobs:
           fi
           for abi in arm64-v8a armeabi-v7a x86_64; do
             apk="app/build/outputs/apk/$variant/app-$abi-$variant.apk"
-            "$tools/apksigner" verify --print-certs "$apk"
+            certs=$("$tools/apksigner" verify --print-certs "$apk")
+            printf '%s\n' "$certs"
+            [[ "$certs" == *"Signer #1 certificate SHA-256 digest: 4661323246a693fcaca0d470e32dbf8a2c874322fcc67c06454eb48486c0f0be"* ]]
             info=$("$tools/aapt" dump badging "$apk" | sed -n '1p')
             echo "$info"
             [[ "$info" == "package: name='$package' "* ]]
@@ -114,6 +136,37 @@ jobs:
           ls -lh
           sha256sum *.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Prepare the disposable Stable smoke-test emulator
+        if: env.RELEASE_CHANNEL == 'stable'
+        run: |
+          ./gradlew --stop
+          sudo chmod 666 /dev/kvm
+
+      - name: Check signed Stable first launch and in-place upgrade
+        if: env.RELEASE_CHANNEL == 'stable'
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          emulator-build: '16970787'
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -gpu software -feature -Vulkan -noaudio -no-boot-anim -no-snapshot -camera-back none -no-metrics
+          script: |
+            adb shell wm size 720x1600
+            adb shell wm density 320
+            python3 .github/scripts/release-smoke.py
+
+      - name: Save Stable smoke-test evidence
+        if: always() && env.RELEASE_CHANNEL == 'stable'
+        uses: actions/upload-artifact@v7
+        with:
+          name: stable-release-smoke
+          path: release-smoke
+          if-no-files-found: warn
 
       - name: Save signed ARM64 APK
         if: github.event_name == 'workflow_dispatch' && !inputs.publish
@@ -150,23 +203,7 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
           name: CineSync ${{ env.RELEASE_TAG }}
-          body: |
-            ## What's new
-            - Double-tap either side to skip 10 seconds, drag for a time preview or tap duration for remaining time and estimated finish.
-            - Picture & data: per-phone quality on supported HLS.js and Video.js players, low data, ambient light and adjustable landscape chat opacity.
-            - Smarter buffering, renderer recovery and a pause after a sustained disconnect. Tap Play to resume.
-            - Movie night: take a shared break, save your two-phone room, send an invitation, set a local reminder and revisit shared memories.
-            - Float emoji or send a heart, swipe to reply, edit your messages, send offline stickers and paste direct GIF links. Reply from Android notifications.
-            - Share a web link to CineSync, save favourite sites, clear browsing history and continue watching from Home.
-            - Pick from the shared queue at random or cancel the 10-second countdown before the next video.
-            - On both phones, open the same room and choose Movie night → Pair this phone. Invites appear on the paired Home screen. Reminders are local after each phone syncs.
-
-            ### Download
-            - **Most Android phones** — the `arm64-v8a.apk` asset
-            - **Older 32-bit ARM phones** — the `armeabi-v7a.apk` asset
-            - **x86_64 devices and emulators** — the `x86_64.apk` asset
-
-            Install the matching APK on both phones. Stable assets start with `cinesync-`; Preview assets start with `cinesync-preview-` and install separately. Older Previews used a different key and need one uninstall of CineSync Preview to move to the new Preview signing key.
+          body_path: ${{ env.RELEASE_NOTES }}
           files: |
             out/*.apk
             out/SHA256SUMS.txt

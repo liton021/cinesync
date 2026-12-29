@@ -2,7 +2,7 @@
 
 CineSync uses **Firebase Cloud Messaging + Cloudflare Workers Free**. Firebase
 Cloud Functions, Blaze, a card and an account/password screen are not required.
-Both phones need this Preview (or a later push-enabled build), working Google
+Both phones need v1.0.0 Stable (or a matching push-enabled Preview), working Google
 Play services, an Internet connection and Android notification permission.
 
 ## What gets delivered
@@ -111,7 +111,7 @@ The killed-process test hands a temporary Firebase ID token to the runner via
 the debug app's private cache and `adb run-as`, directly into memory; neither it
 nor the device token is printed/uploaded. Test rooms/registrations and temporary
 sender identities are cleaned up. This path is opt-in and for a disposable debug
-emulator only. The user's signed Preview is separate from this debug package.
+emulator only. Signed Stable/Preview packages are separate from this debug package.
 
 Final acceptance still needs two physical phones: install on both without
 clearing app data, enter the same room once, allow notifications, check Settings
