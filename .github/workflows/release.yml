@@ -45,10 +45,13 @@ jobs:
           assert match, "Invalid release tag/channel"
           app = Path("app/build.gradle.kts").read_text()
           assert re.search(r'versionName\s*=\s*"' + re.escape(match[1]) + '"', app), "Tag must match versionName"
+          code = re.search(r'versionCode\s*=\s*([1-9][0-9]*)', app)
+          assert code, "A positive versionCode is required"
           notes = Path("docs/releases/v" + match[1] + ".md")
           assert notes.is_file(), "Add versioned release notes before building"
           with open(os.environ["GITHUB_ENV"], "a") as env:
               env.write("RELEASE_NOTES=" + str(notes) + "\n")
+              env.write("RELEASE_CODE=" + code[1] + "\n")
           PY
 
       - name: Set up JDK 17
@@ -124,10 +127,13 @@ jobs:
             certs=$("$tools/apksigner" verify --print-certs "$apk")
             printf '%s\n' "$certs"
             [[ "$certs" == *"Signer #1 certificate SHA-256 digest: 4661323246a693fcaca0d470e32dbf8a2c874322fcc67c06454eb48486c0f0be"* ]]
-            info=$("$tools/aapt" dump badging "$apk" | sed -n '1p')
+            badging=$("$tools/aapt" dump badging "$apk")
+            info=$(printf '%s\n' "$badging" | sed -n '1p')
             echo "$info"
             [[ "$info" == "package: name='$package' "* ]]
             [[ "$info" == *"versionName='${RELEASE_TAG#v}'"* ]]
+            [[ "$info" == *"versionCode='$RELEASE_CODE'"* ]]
+            ! grep -qx 'application-debuggable' <<< "$badging"
             actual=$(unzip -Z1 "$apk" | awk -F/ '/^lib\// {print $2}' | sort -u)
             test "$actual" = "$abi"
             cp "$apk" "out/$prefix-$abi.apk"
@@ -136,6 +142,26 @@ jobs:
           ls -lh
           sha256sum *.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Check APK archive integrity and server-credential markers
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import zipfile
+          for path in sorted(Path("out").glob("*.apk")):
+              with zipfile.ZipFile(path) as apk:
+                  assert apk.testzip() is None, "APK archive integrity failed"
+                  for name in apk.namelist():
+                      if name.endswith("/"):
+                          continue
+                      data = apk.read(name)
+                      assert b"-----BEGIN PRIVATE KEY-----" not in data, "Private key marker in APK"
+                      assert b"-----BEGIN RSA PRIVATE KEY-----" not in data, "Private key marker in APK"
+                      assert not re.search(rb'"type"\s*:\s*"service_account"', data), "Server credential marker in APK"
+                      assert b"CLOUDFLARE_API_TOKEN=" not in data, "Server credential marker in APK"
+              print(path.name + ": archive integrity and server-credential marker checks PASS")
+          PY
 
       - name: Prepare the disposable Stable smoke-test emulator
         if: env.RELEASE_CHANNEL == 'stable'
