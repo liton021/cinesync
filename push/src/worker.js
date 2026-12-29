@@ -45,7 +45,8 @@ export function handler(deps = { identity, readRoom }) {
   return async (request, env) => {
     const path = new URL(request.url).pathname;
     if (request.method === 'GET' && path === '/health') return json({ ok: true, service: 'cinesync-push', protocol: 1,
-      configured: Boolean(env.ROOMS && env.FIREBASE_PROJECT_ID && env.FIREBASE_DATABASE_URL && env.FCM_SERVICE_ACCOUNT_JSON) });
+      configured: Boolean(env.ROOMS && env.FIREBASE_PROJECT_ID && env.FIREBASE_DATABASE_URL && env.FCM_SERVICE_ACCOUNT_JSON),
+      revision: env.BUILD_REVISION || 'initial' });
     if (request.method !== 'POST' || !['/v1/register', '/v1/unregister', '/v1/events'].includes(path)) return json({ error: 'not_found' }, 404);
     if (!request.headers.get('content-type')?.startsWith('application/json')) return json({ error: 'json_required' }, 415);
     if (Number(request.headers.get('content-length') || 0) > 8192) return json({ error: 'too_large' }, 413);
@@ -103,7 +104,11 @@ export function handler(deps = { identity, readRoom }) {
       return await stub.fetch('https://private/event', {
         method: 'POST', body: JSON.stringify({ uid, member, data }),
       });
-    } catch { return json({ error: 'temporarily_unavailable', stage }, 503); }
+    } catch (error) {
+      const detail = /^database_http_\d{3}$/.test(error.code) ? error.code :
+        ['TypeError', 'TimeoutError', 'AbortError', 'SyntaxError'].includes(error.name) ? error.name : 'unavailable';
+      return json({ error: 'temporarily_unavailable', stage, detail }, 503);
+    }
   };
 }
 

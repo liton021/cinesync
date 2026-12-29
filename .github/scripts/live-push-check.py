@@ -2,6 +2,7 @@
 no real/fake device notification is sent by this check. All test data is removed.
 """
 import json
+import os
 from pathlib import Path
 import secrets
 import sys
@@ -58,12 +59,12 @@ def main():
         for attempt in range(6):
             try:
                 status, health = request(BASE + "/health")
-                if status == 200 and health.get("protocol") == 1:
+                if status == 200 and health.get("protocol") == 1 and (not os.environ.get("GITHUB_SHA") or health.get("revision") == os.environ["GITHUB_SHA"]):
                     break
             except Exception:
                 pass
             time.sleep(2 ** attempt)
-        check(status == 200 and health.get("protocol") == 1, "Deployed Worker health")
+        check(status == 200 and health.get("protocol") == 1 and (not os.environ.get("GITHUB_SHA") or health.get("revision") == os.environ["GITHUB_SHA"]), "Deployed Worker health and revision")
         for _ in range(3):
             status, user = auth("signUp", {"returnSecureToken": True})
             check(status == 200 and "idToken" in user, "Disposable Firebase identity")
@@ -85,7 +86,12 @@ def main():
                      "ERR_JWKS_NO_MATCHING_KEY", "ERR_JWKS_TIMEOUT", "ERR_JOSE_NOT_SUPPORTED", "verification_unavailable",
                      "room_namespace", "room_membership", "room_storage", "event_read"}
             reason = result.get("reason") or result.get("stage")
-            raise CheckFailed(f"Non-member check HTTP {status}; " + (reason if reason in codes else "unexpected_response"))
+            detail = result.get("detail", "")
+            if detail not in {"TypeError", "TimeoutError", "AbortError", "SyntaxError", "unavailable"} and not (
+                isinstance(detail, str) and detail.startswith("database_http_") and detail[14:].isdigit()
+            ):
+                detail = ""
+            raise CheckFailed(f"Non-member check HTTP {status}; " + (reason if reason in codes else "unexpected_response") + "; " + detail)
         check(True, "Non-member registration rejected")
         for user in (owner, guest):
             status, response = request(BASE + "/v1/register", register, user["idToken"])

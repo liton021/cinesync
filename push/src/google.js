@@ -19,7 +19,7 @@ export async function readRoom(env, room, path, token) {
   url.searchParams.set('auth', token);
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(7000) });
   if (response.status === 401 || response.status === 403) return undefined;
-  if (!response.ok) throw new Error('database');
+  if (!response.ok) throw Object.assign(new Error('database'), { code: `database_http_${response.status}` });
   return response.json();
 }
 

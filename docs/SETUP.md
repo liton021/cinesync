@@ -37,6 +37,9 @@ limit, saved playback and chat delivery receipts, then removes its test data.
 The default phone tests do not contact Firebase. `phone-relay.txt` in the
 artifact contains SDK test failures and the room-open stage.
 
+For closed-app chat/invitation notifications, backend deployment and opt-in real
+FCM/killed-process tests, see [PUSH.md](PUSH.md). No paid Firebase plan is needed.
+
 Download one standalone APK per phone from the run's artifacts. Choose
 `cinesync-preview-arm64-v8a.apk` for most phones, `cinesync-preview-armeabi-v7a.apk`
 for 32-bit ARM devices, or `cinesync-preview-x86_64.apk` for x86_64 emulators.
